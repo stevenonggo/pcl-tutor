@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import SelectField from '../components/SelectField';
 import TutorCard from '../components/TutorCard';
@@ -22,7 +22,7 @@ const DEFAULTS = {
   cadence: 'Moderate (~5 h/week)',
 };
 
-export default function StudyPlanPage({ tutors = [] }) {
+export default function StudyPlanPage({ tutors = [], renderDirectory = (render) => render(tutors) }) {
   const [subject, setSubject] = useState('');
   const [topic, setTopic] = useState('');
   const [weeks, setWeeks] = useState(DEFAULTS.weeks);
@@ -43,13 +43,17 @@ export default function StudyPlanPage({ tutors = [] }) {
   // Guards against a second submit landing before the button's disabled re-render.
   const inFlight = useRef(false);
 
-  const recommended = useMemo(() => {
-    if (!subject) return [];
-    return tutors
+  const renderRecommendations = (directory) => {
+    const recommended = directory
       .filter((tutor) => (tutor.subjects || []).includes(subject))
       .sort((a, b) => b.rating - a.rating)
       .slice(0, 3);
-  }, [tutors, subject]);
+    return recommended.length ? (
+      <div className="tutor-grid">{recommended.map((tutor) => <TutorCard tutor={tutor} key={tutor.id} />)}</div>
+    ) : (
+      <div className="empty-state large"><Icon name="users" size={24} /><strong>No tutors list {subject} yet.</strong><span>Try another subject, or check back after a tutor updates their profile.</span></div>
+    );
+  };
 
   const generate = async (event) => {
     event?.preventDefault();
@@ -237,11 +241,7 @@ export default function StudyPlanPage({ tutors = [] }) {
             </div>
             <Link className="text-link" to={`/find?subject=${encodeURIComponent(subject)}`}>Browse all {subject} tutors <Icon name="arrowRight" size={14} /></Link>
           </div>
-          {recommended.length ? (
-            <div className="tutor-grid">{recommended.map((tutor) => <TutorCard tutor={tutor} key={tutor.id} />)}</div>
-          ) : (
-            <div className="empty-state large"><Icon name="users" size={24} /><strong>No tutors list {subject} yet.</strong><span>Try another subject, or check back after a tutor updates their profile.</span></div>
-          )}
+          {renderDirectory(renderRecommendations)}
         </section>
       )}
     </div>

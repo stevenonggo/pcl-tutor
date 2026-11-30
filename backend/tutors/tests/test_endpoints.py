@@ -1,6 +1,7 @@
 """Endpoint & read-model tests: availability, discovery, requests, sessions,
 activity, profile, and Sealed invisibility (I4)."""
 
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from .. import cas
@@ -112,13 +113,18 @@ class ReadModelTest(TutorsBaseTest):
         self.assertEqual(len(found), 1)
         self.assertIn("C", found[0]["subjects"])
         self.assertEqual(found[0]["open_slots_next_7d"], 0)
+        self.assertEqual(found[0]["open_modes_next_7d"], [])
 
-        self.make_slot(self.tutor, "2099-03-15", "09:00")
-        # 2099 dates are outside the next-7d window, so open count stays 0;
-        # create one in-window slot relative to today instead:
-        import datetime
-        today = datetime.date.today().isoformat()
+        self.make_slot(self.tutor, "2099-03-15", "09:00", mode="Offline", location="Library")
+        today = timezone.localdate().isoformat()
         in_window = self.make_slot(self.tutor, today, "09:00")
+        reserved = self.make_slot(self.tutor, today, "10:00", mode="Offline", location="Library")
+        cas.claim_slot(reserved, self.student, self.make_session(self.student, self.tutor, PENDING, slot=reserved))
+        directory = self.tc.get("/api/tutors/").json()["tutors"]
+        found = next(t for t in directory if t["id"] == str(self.tutor.pk))
+        self.assertEqual(found["open_slots_next_7d"], 1)
+        self.assertEqual(found["open_modes_next_7d"], ["Online"])
+
         r2 = self.sc.get(f"/api/tutors/{self.tutor.pk}/")
         self.assertEqual(r2.status_code, 200)
         self.assertEqual(r2.json()["open_slots_next_7d"], 1)

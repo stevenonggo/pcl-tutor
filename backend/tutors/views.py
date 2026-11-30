@@ -217,14 +217,14 @@ class TutorListView(APIView):
             subjects = list(t.subjects or [])
             if subject and subject not in subjects:
                 continue
-            open_slots = (
+            open_modes = list(
                 AvailabilitySlot.objects.filter(
                     tutor=t, reserved_by=None, date__gte=today, date__lte=horizon
-                )
-                .count()
+                ).values_list("mode", flat=True)
             )
             item = _tutor_profile(t)
-            item["open_slots_next_7d"] = open_slots
+            item["open_slots_next_7d"] = len(open_modes)
+            item["open_modes_next_7d"] = sorted(set(open_modes))
             results.append(item)
         return Response({"tutors": results})
 

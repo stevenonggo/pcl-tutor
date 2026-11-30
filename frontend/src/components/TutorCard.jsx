@@ -18,7 +18,7 @@ export default function TutorCard({ tutor }) {
       <div className="tutor-stats">
         <span><Icon name="star" size={14} /> {tutor.rating}</span>
         <span>{tutor.sessions} sessions</span>
-        <span>{tutor.participantsToday} today</span>
+        {tutor.participantsToday != null && <span>{tutor.participantsToday} today</span>}
       </div>
       <div className="tutor-card-actions">
         <Link className="primary-button small" to={`/tutor/${tutor.id}`}>View tutor profile <Icon name="arrowRight" size={14} /></Link>

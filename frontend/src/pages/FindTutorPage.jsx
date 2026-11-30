@@ -72,7 +72,7 @@ export default function FindTutorPage({ tutors = [] }) {
         <section className="finder-filters">
           <div><SelectField label="Subject" value={subject} onChange={(next) => { setSubject(next); updateParams(search, next); }} options={['All subjects', ...SUBJECTS]} placeholder="All subjects" /></div>
           <div><span className="field-label">Format</span><div className="filter-toggle-row">{['All formats', 'Online', 'Offline'].map((item) => <button type="button" key={item} className={mode === item ? 'selected' : ''} onClick={() => setMode(item)}>{item}</button>)}</div></div>
-          <div><span className="field-label">Availability</span><div className="filter-note"><Icon name="calendar" size={15} /><span>Every tutor card shows their current open slots. Use the profile for the full calendar.</span></div></div>
+          <div><span className="field-label">Availability</span><div className="filter-note"><Icon name="calendar" size={15} /><span>Formats reflect open slots in the next seven days.</span></div></div>
         </section>
       )}
 

@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
 import FindTutorPage from './pages/FindTutorPage';
@@ -14,6 +14,7 @@ import TutorDetailPage from './pages/TutorDetailPage';
 import FormPage from './pages/FormPage';
 import NotFoundPage from './pages/NotFoundPage';
 import AppShell from './components/AppShell';
+import TutorDirectory from './components/TutorDirectory';
 import SettingsPage from './pages/SettingsPage';
 import { accountExists, makeInitials, makeStudent, makeTutor, normalizeEmail, validateRegistration } from './lib/auth';
 import { AuthApiError, fetchBecomeTutor, fetchLoginProfile, fetchPatchProfile, fetchProfile, fetchRegister, isStoredUser, profileToAccount } from './lib/authApi';
@@ -92,22 +93,28 @@ function upsertAccount(db, account) {
   const collectionKey = account.role === 'tutor' ? 'tutors' : 'students';
   const otherKey = account.role === 'tutor' ? 'students' : 'tutors';
   const isMatch = (item) => item.id === matched?.id || normalizeEmail(item.email) === normalizeEmail(account.email);
+  const { token: _token, refreshToken: _refreshToken, ...record } = { ...matched, ...account };
   return {
     ...db,
     [otherKey]: db[otherKey].filter((item) => !isMatch(item)),
     [collectionKey]: [
       ...db[collectionKey].filter((item) => !isMatch(item)),
-      { ...(matched || {}), ...account },
+      record,
     ],
   };
 }
 
 export default function App() {
-  // One versioned database is the single source of truth for accounts and workspace data.
+  // Keep the web workspace's local sessions, requests, and availability here.
   const [db, setDb] = useState(readDb);
   const navigate = useNavigate();
+  const location = useLocation();
   // The signed-in user, restored from storage on load (see restoreStoredUser).
   const [user, setUser] = useState(restoreStoredUser);
+  const userId = user?.id;
+  const onRefresh = useCallback((tokens) => {
+    setUser((current) => current?.id === userId ? { ...current, ...tokens } : current);
+  }, [userId]);
   const [theme, setTheme] = useState(() => readJson(STORAGE_KEYS.theme, 'light'));
   const [collapsed, setCollapsed] = useState(() => readJson(STORAGE_KEYS.sidebar, false));
   // Non-fatal auth notices (e.g. tutor setup incomplete after registration).
@@ -213,7 +220,7 @@ export default function App() {
       if (role === 'tutor') fields.subjects = subjects;
       await fetchPatchProfile(account.token, fields);
       if (role === 'tutor') await fetchBecomeTutor(account.token);
-      const refetched = { ...(await fetchProfile(account.token)), _access: account.token };
+      const refetched = { ...(await fetchProfile(account.token)), _access: account.token, _refresh: account.refreshToken };
       account = profileToAccount(refetched);
     } catch (apiError) {
       setAuthWarning(apiError instanceof AuthApiError && REGISTER_ERROR_MESSAGES[apiError.kind]
@@ -276,13 +283,29 @@ export default function App() {
     // The user object is app state now, so profile edits must land in both
     // the database record and the in-memory user (initials follow renames).
     setUser((current) => (
-      current
+      current?.id === user.id
         ? { ...current, ...patch, initials: patch.name ? makeInitials(patch.name) : current.initials }
         : current
     ));
   };
 
-  // Booking creates both sides of the same request so Student and Tutor views stay in sync.
+  const saveProfile = async (patch) => {
+    if (!user?.token && !import.meta.env.DEV) {
+      throw new AuthApiError('expired', 'Sign in again to save changes.');
+    }
+    if (user?.token) {
+      const fields = {};
+      if (patch.name !== undefined) fields.full_name = patch.name.trim();
+      if (patch.major !== undefined) fields.major = patch.major.trim();
+      if (patch.semester !== undefined) fields.semester = String(patch.semester);
+      if (patch.bio !== undefined) fields.bio = patch.bio.trim();
+      if (patch.subjects !== undefined) fields.subjects = patch.subjects;
+      await fetchPatchProfile(user.token, fields, { refreshToken: user.refreshToken, onRefresh });
+    }
+    updateUser(patch.name === undefined ? patch : { ...patch, initials: makeInitials(patch.name) });
+  };
+
+  // Record both sides of a booking in this browser's workspace.
   const createSession = (payload) => {
     if (!user) return null;
     const stamp = Date.now();
@@ -382,6 +405,16 @@ export default function App() {
     }));
   };
 
+  const renderDirectory = (children) => (
+    <TutorDirectory key={location.pathname} user={user} localTutors={tutors} onRefresh={onRefresh} onSignIn={logout}>
+      {children}
+    </TutorDirectory>
+  );
+  const renderBooking = (bookingTutors) => (
+    <FormPage user={user} requests={visibleRequests} tutors={bookingTutors} availability={db.availability} onCreateSession={createSession} onAddAvailability={addAvailability} onRequestAction={requestAction} />
+  );
+  const bookingNeedsDirectory = user?.role === 'student' && new URLSearchParams(location.search).get('mode') !== 'review';
+
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <LoginPage onLogin={login} onRegister={register} />} />
@@ -403,17 +436,17 @@ export default function App() {
             >
               <Routes>
                 <Route path="/" element={<DashboardPage user={user} sessions={db.sessions} requests={visibleRequests} tutors={tutors} availability={db.availability} />} />
-                <Route path="/find" element={<FindTutorPage tutors={tutors} />} />
+                <Route path="/find" element={renderDirectory((directory) => <FindTutorPage tutors={directory} />)} />
                 <Route path="/sessions" element={<SessionsPage user={user} sessions={db.sessions} requests={visibleRequests} availability={db.availability} />} />
                 <Route path="/activity" element={<ActivityPage user={user} notifications={notifications} />} />
                 <Route path="/notifications" element={<ActivityPage user={user} notifications={notifications} notificationsOnly />} />
                 <Route path="/requests" element={<RequestsPage user={user} requests={visibleRequests} onRequestAction={requestAction} />} />
                 <Route path="/availability" element={<AvailabilityPage user={user} tutors={tutors} availability={db.availability} onAddAvailability={addAvailability} onRemoveAvailability={removeAvailability} />} />
-                <Route path="/subjects" element={<SubjectsPage user={user} tutors={tutors} onUpdateTutor={updateUser} />} />
-                <Route path="/study-plan" element={<StudyPlanPage tutors={tutors} />} />
-                <Route path="/profile" element={<ProfilePage user={user} onSave={updateUser} />} />
-                <Route path="/tutor/:id" element={<TutorDetailPage user={user} tutors={tutors} availability={db.availability} />} />
-                <Route path="/booking" element={<FormPage user={user} requests={visibleRequests} tutors={tutors} availability={db.availability} onCreateSession={createSession} onAddAvailability={addAvailability} onRequestAction={requestAction} />} />
+                <Route path="/subjects" element={<SubjectsPage user={user} onUpdateTutor={saveProfile} />} />
+                <Route path="/study-plan" element={<StudyPlanPage renderDirectory={renderDirectory} />} />
+                <Route path="/profile" element={<ProfilePage key={user?.id} user={user} onSave={saveProfile} />} />
+                <Route path="/tutor/:id" element={renderDirectory((directory) => <TutorDetailPage user={user} tutors={directory} availability={db.availability} />)} />
+                <Route path="/booking" element={bookingNeedsDirectory ? renderDirectory(renderBooking) : renderBooking(tutors)} />
                 <Route path="/form" element={<Navigate to="/booking" replace />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>

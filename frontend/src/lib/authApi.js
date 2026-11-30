@@ -7,12 +7,37 @@ const API_BASE = import.meta.env.VITE_PCL_API_BASE || 'http://localhost:8000/api
 
 /** Error carrying which step of the REST auth flow failed. */
 export class AuthApiError extends Error {
-  /** kind: 'network' | 'credentials' | 'profile' | 'register' | 'duplicate' */
   constructor(kind, message) {
     super(message);
     this.name = 'AuthApiError';
     this.kind = kind;
   }
+}
+
+export async function fetchWithSession(path, options, { token, refreshToken, onRefresh }) {
+  const request = (access) => fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: { ...options.headers, Authorization: `Bearer ${access}` },
+  });
+
+  const response = await request(token);
+  if (response.status !== 401 || !refreshToken) return response;
+
+  const refreshed = await fetch(`${API_BASE}/token/refresh/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh: refreshToken }),
+    signal: options.signal,
+  });
+  if (!refreshed.ok) return refreshed;
+
+  const { access, refresh } = await refreshed.json();
+  if (!access) throw new Error('The server returned no access token.');
+  const retried = await request(access);
+  if (retried.status !== 401 && !options.signal?.aborted) {
+    onRefresh?.({ token: access, refreshToken: refresh || refreshToken });
+  }
+  return retried;
 }
 
 /**
@@ -53,7 +78,7 @@ export async function fetchLoginProfile(email, password) {
     throw new AuthApiError('profile', 'The profile lookup failed after sign-in.');
   }
   const profile = await profileResponse.json();
-  return { ...profile, _access: tokens.access };
+  return { ...profile, _access: tokens.access, _refresh: tokens.refresh };
 }
 
 /**
@@ -115,14 +140,15 @@ export async function fetchProfile(accessToken) {
  * backend does not validate subjects against the catalog — the caller sends
  * catalog names from the subject picker.
  */
-export async function fetchPatchProfile(accessToken, fields) {
-  const response = await fetch(`${API_BASE}/profile/`, {
+export async function fetchPatchProfile(token, fields, session = {}) {
+  const response = await fetchWithSession('/profile/', {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(fields),
-  }).catch(() => {
+  }, { ...session, token }).catch(() => {
     throw new AuthApiError('network', 'The PCL Tutor backend could not be reached.');
   });
+  if (response.status === 401) throw new AuthApiError('expired', 'Your session expired. Sign in again to save changes.');
   if (!response.ok) {
     throw new AuthApiError('provision', 'Profile details could not be saved. The account was created — finish it in your profile later.');
   }
@@ -179,6 +205,7 @@ export function profileToAccount(profile) {
     // validation) can use it. It expires server-side; a 401 means the user
     // signs in again and picks up a fresh token.
     token: profile._access || '',
+    refreshToken: profile._refresh || '',
   };
 
   if (role === 'tutor') {
