@@ -4,6 +4,8 @@ import { makeInitials, makeStudent, makeTutor, normalizeEmail } from './auth';
 // VITE_PCL_API_BASE wins (dev proxy or deployed host), the local Django dev
 // server is the default.
 const API_BASE = import.meta.env.VITE_PCL_API_BASE || 'http://localhost:8000/api';
+const activeRefreshes = new Map();
+let latestRenewal;
 
 /** Error carrying which step of the REST auth flow failed. */
 export class AuthApiError extends Error {
@@ -14,28 +16,52 @@ export class AuthApiError extends Error {
   }
 }
 
+async function refreshAccess(refreshToken) {
+  const response = await fetch(`${API_BASE}/token/refresh/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh: refreshToken }),
+  });
+  return { response, tokens: response.ok ? await response.json() : null };
+}
+
 export async function fetchWithSession(path, options, { token, refreshToken, onRefresh }) {
   const request = (access) => fetch(`${API_BASE}${path}`, {
     ...options,
     headers: { ...options.headers, Authorization: `Bearer ${access}` },
   });
 
-  const response = await request(token);
+  // A second request can start before React has stored the replacement credentials.
+  const findRenewal = () => latestRenewal && latestRenewal.previousAccess === token && latestRenewal.previousRefresh === refreshToken
+    ? latestRenewal.credentials : null;
+  let renewal = findRenewal();
+  let response = await request(renewal?.token || token);
+  if (response.status === 401) {
+    const replacement = findRenewal();
+    if (replacement && replacement !== renewal) {
+      renewal = replacement;
+      response = await request(renewal.token);
+    }
+  }
+  if (renewal && response.status !== 401 && !options.signal?.aborted) onRefresh?.(renewal, token);
   if (response.status !== 401 || !refreshToken) return response;
 
-  const refreshed = await fetch(`${API_BASE}/token/refresh/`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh: refreshToken }),
-    signal: options.signal,
-  });
-  if (!refreshed.ok) return refreshed;
+  const refreshKey = renewal?.refreshToken || refreshToken;
+  if (!activeRefreshes.has(refreshKey)) {
+    const refresh = refreshAccess(refreshKey).finally(() => activeRefreshes.delete(refreshKey));
+    activeRefreshes.set(refreshKey, refresh);
+  }
+  const { response: refreshed, tokens } = await activeRefreshes.get(refreshKey);
+  options.signal?.throwIfAborted();
+  if (!refreshed.ok) return refreshed.clone();
 
-  const { access, refresh } = await refreshed.json();
+  const { access, refresh } = tokens;
   if (!access) throw new Error('The server returned no access token.');
+  const credentials = { token: access, refreshToken: refresh || refreshKey };
+  latestRenewal = { previousAccess: token, previousRefresh: refreshToken, credentials };
   const retried = await request(access);
   if (retried.status !== 401 && !options.signal?.aborted) {
-    onRefresh?.({ token: access, refreshToken: refresh || refreshToken });
+    onRefresh?.(credentials, token);
   }
   return retried;
 }

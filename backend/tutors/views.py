@@ -5,6 +5,8 @@ Conventions: dictionary responses (project style), role checks explicit,
 Sealed bookings excluded from every read (invariant I4).
 """
 
+from datetime import date as calendar_date
+
 from django.db import IntegrityError
 from django.utils import timezone
 
@@ -81,6 +83,7 @@ class _StudentOnly(permissions.BasePermission):
 # --------------------------------------------------------------------------
 class AvailabilityListView(APIView):
     """GET  /api/availability/?date=  -> own published slots for a date
+    GET  /api/availability/?start=&end= -> own slots for up to seven days
     POST /api/availability/           -> publish a slot (no tutor_id; the
                                           authenticated user is the tutor)
     """
@@ -94,10 +97,21 @@ class AvailabilityListView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
         date = request.query_params.get("date") or timezone.localdate().isoformat()
-        slots = (
-            AvailabilitySlot.objects.filter(tutor=user, date=date)
-            .order_by("time")
-        )
+        start = request.query_params.get("start")
+        end = request.query_params.get("end")
+        filters = {"date": date}
+        dates = {"date": date}
+        if start is not None or end is not None:
+            try:
+                first = calendar_date.fromisoformat(start or "")
+                last = calendar_date.fromisoformat(end or "")
+                if start != first.isoformat() or end != last.isoformat() or not 0 <= (last - first).days < 7:
+                    raise ValueError
+            except ValueError:
+                return Response({"error": "Choose a date range of up to seven days."}, status=status.HTTP_400_BAD_REQUEST)
+            filters = {"date__gte": start, "date__lte": end}
+            dates = {"start": start, "end": end}
+        slots = AvailabilitySlot.objects.filter(tutor=user, **filters).order_by("date", "time")
         # Read-time repair: touch every slot we serve.
         for s in slots:
             reconcile.reconcile_slot(s)
@@ -105,7 +119,7 @@ class AvailabilityListView(APIView):
             s.refresh_from_db()
         return Response(
             {
-                "date": date,
+                **dates,
                 "slots": [_slot_payload(s) for s in slots],
             }
         )
@@ -258,6 +272,21 @@ class TutorDetailView(APIView):
 # --------------------------------------------------------------------------
 # Booking (sessions)
 # --------------------------------------------------------------------------
+def _bookings_with_names(bookings):
+    bookings = list(bookings)
+    user_ids = {user_id for b in bookings for user_id in (b.student_id, b.tutor_id)}
+    users = User.objects.in_bulk(user_ids)
+
+    def name(user_id):
+        user = users.get(user_id)
+        return (user.full_name or user.username) if user else "?"
+
+    return [
+        {**bk._serialize(b), "student_name": name(b.student_id), "tutor_name": name(b.tutor_id)}
+        for b in bookings
+    ]
+
+
 class SessionCreateView(APIView):
     """POST /api/sessions/  -> create a booking
     GET  /api/sessions/     -> role-scoped confirmed sessions (calendar)
@@ -283,12 +312,7 @@ class SessionCreateView(APIView):
             qs = Session.objects.filter(tutor=user, status=CONFIRMED)
         else:
             qs = Session.objects.filter(student=user, status=CONFIRMED)
-        items = []
-        for b in qs.order_by("date", "time"):
-            p = bk._serialize(b)
-            p["display_status"] = b.display_status
-            items.append(p)
-        return Response({"sessions": items})
+        return Response({"sessions": _bookings_with_names(qs.order_by("date", "time"))})
 
     def post(self, request):
         user = request.user
@@ -394,16 +418,7 @@ class RequestListView(APIView):
             qs = Session.objects.filter(tutor=user, status__in=[PENDING, SUGGESTED, CANCELLED])
         else:
             qs = Session.objects.filter(student=user, status__in=[PENDING, SUGGESTED, CANCELLED])
-        items = []
-        for b in qs.order_by("-updated_at"):
-            p = bk._serialize(b)
-            p["display_status"] = b.display_status
-            student = User.objects.filter(pk=b.student_id).first()
-            tutor = User.objects.filter(pk=b.tutor_id).first()
-            p["student_name"] = (student.full_name or student.username) if student else "?"
-            p["tutor_name"] = (tutor.full_name or tutor.username) if tutor else "?"
-            items.append(p)
-        return Response({"requests": items})
+        return Response({"requests": _bookings_with_names(qs.order_by("-updated_at"))})
 
 
 class SessionActionView(APIView):

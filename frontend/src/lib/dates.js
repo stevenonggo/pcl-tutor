@@ -25,6 +25,10 @@ export function parseISODate(iso) {
   return new Date(year, month - 1, day, 12, 0, 0);
 }
 
+export function calendarDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && toISODate(parseISODate(value)) === value ? value : todayISO();
+}
+
 /** Add n days to a YYYY-MM-DD string, staying in local time. */
 export function addDaysISO(iso, days) {
   const date = parseISODate(iso);

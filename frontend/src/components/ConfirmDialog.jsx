@@ -22,6 +22,7 @@ export default function ConfirmDialog({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   tone = 'danger',
+  busy = false,
   onConfirm,
   onCancel,
 }) {
@@ -33,7 +34,7 @@ export default function ConfirmDialog({
   // inline arrow from the parent would tear down and rebuild the listeners on every
   // render, which would yank focus back mid-interaction.
   const cancelRef = useRef(onCancel);
-  cancelRef.current = onCancel;
+  cancelRef.current = busy ? undefined : onCancel;
 
   useEffect(() => {
     if (!open) return undefined;
@@ -78,7 +79,7 @@ export default function ConfirmDialog({
   return (
     <div
       className="confirm-backdrop"
-      onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}
+      onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) onCancel(); }}
     >
       <div
         className="confirm-dialog"
@@ -94,11 +95,12 @@ export default function ConfirmDialog({
             and a block-level table is not valid inside a paragraph. */}
         <div className="confirm-description" id={descriptionId}>{description}</div>
         <div className="confirm-actions">
-          <button type="button" className="ghost-button" onClick={onCancel} ref={cancelButtonRef}>{cancelLabel}</button>
+          <button type="button" className="ghost-button" onClick={onCancel} disabled={busy} ref={cancelButtonRef}>{cancelLabel}</button>
           <button
             type="button"
             className={tone === 'danger' ? 'danger-button' : 'primary-button'}
             onClick={onConfirm}
+            disabled={busy}
           >
             {confirmLabel}
           </button>

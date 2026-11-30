@@ -1,21 +1,26 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import Avatar from '../components/Avatar';
+import WorkspaceStatus from '../components/WorkspaceStatus';
 import { Icon } from '../components/icons';
 import { slotKey } from '../lib/slots';
 import { formatShort, nextDates, parseISODate, todayISO, weekdayShort } from '../lib/dates';
+import { loadTutorDetail } from '../lib/workspaceApi';
+import useWorkspaceQuery from '../lib/useWorkspaceQuery';
 
-export default function TutorDetailPage({ user, tutors = [], availability = {} }) {
+export default function TutorDetailPage({ user, session, tutors = [], availability = {} }) {
   const { id } = useParams();
   const navigate = useNavigate();
-  const tutor = tutors.find((item) => item.id === id || item.tutorId === id);
+  const detail = useWorkspaceQuery(session, id, loadTutorDetail);
+  const tutor = session ? detail.data?.tutor : tutors.find((item) => item.id === id || item.tutorId === id);
   // The day strip always starts at the user's current local date.
   const dates = useMemo(() => nextDates(7), []);
-  // Published and tutor-added slots live in the same App state now, so there is one
-  // list per day and no merge that could offer the same hour twice.
-  const slotsByDate = availability?.[tutor?.id] || {};
+  const slotsByDate = (session ? detail.data?.availability : availability?.[tutor?.id]) || {};
   const [selectedDate, setSelectedDate] = useState(todayISO());
 
+  if (!tutor && (detail.loading || (detail.error && detail.error.status !== 404))) {
+    return <WorkspaceStatus query={detail} label="tutor profile" />;
+  }
   if (!tutor) return <div className="empty-state large"><strong>Tutor not found.</strong><span>This tutor is no longer listed in the workspace.</span><Link className="ghost-button" to="/find">Back to tutor library</Link></div>;
 
   const slots = [...(slotsByDate[selectedDate] || [])].sort((a, b) => a.time.localeCompare(b.time));
@@ -23,6 +28,7 @@ export default function TutorDetailPage({ user, tutors = [], availability = {} }
 
   return (
     <div className="detail-page detail-page-v2">
+      <WorkspaceStatus query={detail} label="tutor profile" />
       <div className="detail-topbar"><button className="back-button" onClick={() => navigate(-1)}><Icon name="arrowLeft" size={16} /> Back</button><span className="detail-breadcrumb">Tutor profile / {tutor.name}</span></div>
 
       <section className="profile-hero-v2">
@@ -34,7 +40,16 @@ export default function TutorDetailPage({ user, tutors = [], availability = {} }
         <section className="calendar-card profile-calendar-card">
           <div className="section-head-inline"><div><span className="eyebrow">Availability</span><h2>Choose a day.</h2><p>Open dates are interactive. Choose one to see exact slots.</p></div><Link className="text-link" to="/sessions">Open full calendar <Icon name="arrowRight" size={14} /></Link></div>
           <div className="profile-mini-calendar">{dates.map((date) => { const count = (slotsByDate[date] || []).length; return <button type="button" key={date} className={`profile-mini-day ${selectedDate === date ? 'selected' : ''} ${count ? 'available' : ''}`} onClick={() => setSelectedDate(date)}><span>{weekdayShort(date)}</span><strong>{parseISODate(date).getDate()}</strong><small>{count ? `${count} open` : 'Closed'}</small></button>; })}</div>
-          <div className="selected-date-panel"><div><span className="eyebrow">{formatShort(selectedDate)}</span><h3>{slots.length ? 'Open times' : 'No published times'}</h3></div>{slots.length ? <div className="slot-button-grid">{slots.map((slot) => <Link className="slot-button" key={slotKey(slot)} to={`/booking?tutor=${tutor.id}&date=${selectedDate}&time=${encodeURIComponent(slot.time)}`}><span className="slot-button-time"><strong>{slot.time}</strong><span className={`mode-pill tiny ${slot.mode.toLowerCase()}`}>{slot.mode}</span></span>{slot.mode === 'Offline' && <span className="slot-button-place">{slot.location}</span>}<Icon name="arrowRight" size={14} /></Link>)}</div> : <div className="empty-state compact"><span>This tutor has no published slot on this day.</span>{isStudent && <Link className="secondary-button small" to={`/booking?tutor=${tutor.id}&date=${selectedDate}&custom=1`}>Request a custom time</Link>}</div>}</div>
+          <div className="selected-date-panel">
+            <div><span className="eyebrow">{formatShort(selectedDate)}</span><h3>{slots.length ? 'Open times' : 'No open times'}</h3></div>
+            {slots.length ? <div className="slot-button-grid">{slots.map((slot) => {
+              const content = <><span className="slot-button-time"><strong>{slot.time}</strong><span className={`mode-pill tiny ${slot.mode.toLowerCase()}`}>{slot.mode}</span></span>{slot.mode === 'Offline' && <span className="slot-button-place">{slot.location}</span>}</>;
+              const schedule = slot.id ? `slot=${encodeURIComponent(slot.id)}` : `time=${encodeURIComponent(slot.time)}`;
+              return isStudent
+                ? <Link className="slot-button" key={slotKey(slot)} to={`/booking?tutor=${tutor.id}&date=${selectedDate}&${schedule}`}>{content}<Icon name="arrowRight" size={14} /></Link>
+                : <div className="slot-button" key={slotKey(slot)}>{content}</div>;
+            })}</div> : <div className="empty-state compact"><span>This tutor has no open slot on this day.</span>{isStudent && <Link className="secondary-button small" to={`/booking?tutor=${tutor.id}&date=${selectedDate}&custom=1`}>Request a custom time</Link>}</div>}
+          </div>
           {isStudent && <div className="calendar-secondary-actions"><Link className="ghost-button" to={`/booking?tutor=${tutor.id}&custom=1`}>Request a custom time</Link><span>Prefer a different time? Ask the tutor to propose another schedule.</span></div>}
         </section>
 

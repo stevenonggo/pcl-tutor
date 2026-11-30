@@ -10,13 +10,19 @@ const apiTutors = [
 ];
 
 const directoryResponse = () => Response.json({ tutors: apiTutors });
+const workspaceResponse = (url) => {
+  if (url.endsWith('/requests/')) return Response.json({ requests: [] });
+  if (url.endsWith('/sessions/')) return Response.json({ sessions: [] });
+};
 
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
 describe('shared tutor directory', () => {
   it('shows the same API tutors to two accounts with different browser records', async () => {
-    const fetch = vi.fn().mockImplementation(directoryResponse);
+    const fetch = vi.fn((url) => workspaceResponse(url) ?? (url.endsWith('/tutors/casey/')
+      ? Response.json({ ...apiTutors[1], slots: [] })
+      : directoryResponse()));
     vi.stubGlobal('fetch', fetch);
 
     signInAs({ ...STUDENT, id: 'first', token: 'first-token' });
@@ -32,7 +38,7 @@ describe('shared tutor directory', () => {
     renderApp('/find');
     expect(await screen.findByRole('heading', { name: 'River Chen' })).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Casey Santos' })).toBeVisible();
-    expect(fetch.mock.calls.map(([url, init]) => [url, init.headers.Authorization])).toEqual([
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith('/tutors/')).map(([url, init]) => [url, init.headers.Authorization])).toEqual([
       ['http://localhost:8000/api/tutors/', 'Bearer first-token'],
       ['http://localhost:8000/api/tutors/', 'Bearer second-token'],
     ]);
@@ -48,9 +54,10 @@ describe('shared tutor directory', () => {
   });
 
   it('shows a retry for a server failure, then loads fresh results', async () => {
-    vi.stubGlobal('fetch', vi.fn()
+    const directory = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
-      .mockImplementation(directoryResponse));
+      .mockImplementation(directoryResponse);
+    vi.stubGlobal('fetch', vi.fn((url) => workspaceResponse(url) ?? directory()));
     signInAs({ ...STUDENT, id: 'student', token: 'access' });
     renderApp('/find');
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load tutors.');
@@ -62,7 +69,7 @@ describe('shared tutor directory', () => {
   it('refreshes a timed-out access token and reuses it', async () => {
     const fetch = vi.fn((url, init) => {
       if (url.endsWith('/token/refresh/')) return Response.json({ access: 'renewed' });
-      if (init.headers.Authorization === 'Bearer renewed') return directoryResponse();
+      if (init.headers.Authorization === 'Bearer renewed') return workspaceResponse(url) ?? directoryResponse();
       return new Response(null, { status: 401 });
     });
     vi.stubGlobal('fetch', fetch);

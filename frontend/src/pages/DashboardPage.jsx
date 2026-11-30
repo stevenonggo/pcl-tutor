@@ -2,15 +2,17 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Avatar from '../components/Avatar';
 import { Icon } from '../components/icons';
+import WorkspaceStatus from '../components/WorkspaceStatus';
 import { SUBJECTS } from '../data/catalog';
-import { formatShort, nextDates, parseISODate, weekdayShort } from '../lib/dates';
+import { formatShort, nextDates, parseISODate, todayISO, weekdayShort } from '../lib/dates';
+import { visibleSessionsFor } from '../lib/selectors';
 
 function QuickCalendar({ sessions, requests, role }) {
   const navigate = useNavigate();
   const nextDays = nextDates(5);
   const items = [
     ...sessions.map((session) => ({ id: session.id, date: session.date, time: session.time, label: session.subject, type: 'session' })),
-    ...requests.map((request) => ({ id: request.id, date: request.date, time: request.time, label: `${request.subject} · ${role === 'tutor' ? request.studentName : request.tutorName}`, type: 'request' })),
+    ...requests.filter((request) => ['Pending', 'Suggested'].includes(request.status)).map((request) => ({ id: request.id, date: request.date, time: request.time, label: `${request.subject} · ${role === 'tutor' ? request.studentName : request.tutorName}`, type: 'request' })),
   ];
 
   return (
@@ -73,21 +75,20 @@ function SearchHero({ onSearch }) {
   );
 }
 
-export default function DashboardPage({ user, sessions = [], requests = [], tutors = [], availability = {} }) {
+export default function DashboardPage({ user, sessions = [], requests = [], tutors = [], availability = {}, bookingsQuery, availabilityQuery }) {
   const navigate = useNavigate();
   // A session can reference a tutor that no longer exists in the database; every read
   // of the resolved record below uses optional chaining, so a missing record degrades
   // to a fallback display instead of crashing the dashboard.
   if (!user) return null;
   const isStudent = user.role === 'student';
-  const visibleSessions = sessions.filter((session) => (
-    isStudent
-      ? (session.studentId ? session.studentId === user.id : session.studentName === user.name)
-      : (session.tutorId === user.tutorId || session.tutorId === user.id)
-  ));
-  const nextSession = visibleSessions.find((session) => session.status === 'Confirmed') || visibleSessions[0];
+  const visibleSessions = visibleSessionsFor(user, sessions).filter((session) => session.status === 'Confirmed');
+  const nextSession = visibleSessions.filter((session) => session.date >= todayISO())
+    .sort((first, second) => `${first.date} ${first.time}`.localeCompare(`${second.date} ${second.time}`))[0];
   const currentTutor = tutors.find((item) => item.id === nextSession?.tutorId || item.tutorId === nextSession?.tutorId) || null;
   const tutorAvailability = availability?.[user.tutorId] || availability?.[user.id] || {};
+  const showBookings = !bookingsQuery || bookingsQuery.data || (!bookingsQuery.loading && !bookingsQuery.error);
+  const showAvailability = !availabilityQuery || availabilityQuery.data || (!availabilityQuery.loading && !availabilityQuery.error);
   const weekDays = nextDates(5).map((value) => ({
     label: weekdayShort(value),
     value,
@@ -107,9 +108,10 @@ export default function DashboardPage({ user, sessions = [], requests = [], tuto
         <div className="page-intro-actions"><button className="primary-button" onClick={() => navigate(isStudent ? '/find' : '/availability')}><Icon name="plus" size={16} /> {isStudent ? 'Quick book' : 'Add availability'}</button></div>
       </section>
 
-      {isStudent ? (
+      {isStudent && <SearchHero onSearch={goSearch} />}
+      {bookingsQuery && <WorkspaceStatus query={bookingsQuery} label="requests and sessions" />}
+      {showBookings && (isStudent ? (
         <>
-          <SearchHero onSearch={goSearch} />
           <section className="home-primary-grid">
             <PendingSummary requests={requests} role="student" />
             <section className="home-card next-session-compact">
@@ -127,12 +129,12 @@ export default function DashboardPage({ user, sessions = [], requests = [], tuto
               {nextSession && <div className="tutor-next-detail"><div><span className="muted-label">When</span><strong>{formatShort(nextSession.date)}</strong><span>{nextSession.time} · {nextSession.mode}</span></div><div><span className="muted-label">Student</span><strong>{nextSession.studentName}</strong><span>Student / Mentee</span></div></div>}
               <div className="home-card-actions"><Link className="secondary-button" to="/sessions">Open calendar</Link><Link className="primary-button" to="/requests">Review requests</Link></div>
             </section>
-            <section className="home-card availability-snapshot"><div className="home-card-head"><div><span className="eyebrow">Your week</span><h2>Availability</h2><p>Keep your open hours easy to discover.</p></div><Link className="text-link" to="/availability">Manage <Icon name="arrowRight" size={14} /></Link></div><div className="availability-snapshot-grid">{weekDays.map((day) => <button type="button" key={day.value} onClick={() => navigate('/availability')}><span>{day.label}</span><strong>{(tutorAvailability[day.value] || []).length}</strong><small>open slots</small></button>)}</div></section>
+            <section className="home-card availability-snapshot"><div className="home-card-head"><div><span className="eyebrow">Your week</span><h2>Availability</h2><p>Keep your open hours easy to discover.</p></div><Link className="text-link" to="/availability">Manage <Icon name="arrowRight" size={14} /></Link></div>{availabilityQuery && <WorkspaceStatus query={availabilityQuery} label="availability" />}{showAvailability && <div className="availability-snapshot-grid">{weekDays.map((day) => <button type="button" key={day.value} onClick={() => navigate(`/availability?date=${day.value}`)}><span>{day.label}</span><strong>{(tutorAvailability[day.value] || []).filter((slot) => !slot.reserved).length}</strong><small>open slots</small></button>)}</div>}</section>
           </section>
           <PendingSummary requests={requests} role="tutor" />
           <QuickCalendar sessions={visibleSessions} requests={requests} role="tutor" />
         </>
-      )}
+      ))}
     </div>
   );
 }

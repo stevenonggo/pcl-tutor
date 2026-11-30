@@ -15,12 +15,16 @@ import FormPage from './pages/FormPage';
 import NotFoundPage from './pages/NotFoundPage';
 import AppShell from './components/AppShell';
 import TutorDirectory from './components/TutorDirectory';
+import WorkspaceStatus from './components/WorkspaceStatus';
 import SettingsPage from './pages/SettingsPage';
 import { accountExists, makeInitials, makeStudent, makeTutor, normalizeEmail, validateRegistration } from './lib/auth';
 import { AuthApiError, fetchBecomeTutor, fetchLoginProfile, fetchPatchProfile, fetchProfile, fetchRegister, isStoredUser, profileToAccount } from './lib/authApi';
 import { buildNotifications, tutorsWithModes, visibleRequestsFor } from './lib/selectors';
 import { readDb, readJson, readSession, removeKey, STORAGE_KEYS, writeDb, writeJson } from './lib/storage';
 import { slotKey } from './lib/slots';
+import { addDaysISO, calendarDate, startOfWeekISO, todayISO } from './lib/dates';
+import { bookSession, changeRequest, deleteSlot, loadBookings, loadTutorAvailability, publishSlot, slotsByDate, toWorkspaceBooking } from './lib/workspaceApi';
+import useWorkspaceQuery from './lib/useWorkspaceQuery';
 
 function ProtectedRoutes({ user, children }) {
   if (!user) return <Navigate to="/login" replace />;
@@ -110,11 +114,16 @@ export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
   // The signed-in user, restored from storage on load (see restoreStoredUser).
-  const [user, setUser] = useState(restoreStoredUser);
+  const [user, setUser] = useState(() => {
+    const stored = restoreStoredUser();
+    return stored?.token || import.meta.env.DEV ? stored : null;
+  });
   const userId = user?.id;
-  const onRefresh = useCallback((tokens) => {
-    setUser((current) => current?.id === userId ? { ...current, ...tokens } : current);
+  const onRefresh = useCallback((tokens, previousToken) => {
+    setUser((current) => current && current.id === userId && current.token === previousToken ? { ...current, ...tokens } : current);
   }, [userId]);
+  const session = useMemo(() => user?.token ? { id: userId, token: user.token, refreshToken: user.refreshToken, onRefresh } : null,
+    [userId, user?.token, user?.refreshToken, onRefresh]);
   const [theme, setTheme] = useState(() => readJson(STORAGE_KEYS.theme, 'light'));
   const [collapsed, setCollapsed] = useState(() => readJson(STORAGE_KEYS.sidebar, false));
   // Non-fatal auth notices (e.g. tutor setup incomplete after registration).
@@ -122,11 +131,23 @@ export default function App() {
   const [authWarning, setAuthWarning] = useState('');
 
   const tutors = useMemo(() => tutorsWithModes(db.tutors, db.availability), [db.tutors, db.availability]);
-  const visibleRequests = useMemo(() => visibleRequestsFor(user, db.requests), [user, db.requests]);
-  const notifications = useMemo(
-    () => buildNotifications(user, db.sessions, db.requests),
-    [user, db.sessions, db.requests],
-  );
+  const { pathname, search } = location;
+  const params = new URLSearchParams(search);
+  const formMode = params.get('mode');
+  const selectedDate = calendarDate(params.get('date'));
+  const selectCalendarDate = (date) => {
+    params.set('date', date);
+    navigate({ pathname, search: params.toString() }, { replace: true });
+  };
+  const bookings = useWorkspaceQuery(session, pathname === '/login' || pathname === '/settings' ? null : 'bookings', loadBookings, pathname);
+  const availabilityPage = user?.role === 'tutor' && ['/', '/sessions', '/availability'].includes(pathname);
+  const rangeStart = pathname === '/' ? todayISO() : startOfWeekISO(selectedDate);
+  const rangeEnd = addDaysISO(rangeStart, pathname === '/' ? 4 : 6);
+  const tutorSchedule = useWorkspaceQuery(session, availabilityPage ? `${rangeStart}/${rangeEnd}` : null, loadTutorAvailability, pathname);
+  const availability = session ? { [user.id]: slotsByDate(tutorSchedule.data || [], { includeReserved: true }) } : db.availability;
+  const sessions = session ? bookings.data?.sessions || [] : db.sessions;
+  const visibleRequests = session ? bookings.data?.requests || [] : visibleRequestsFor(user, db.requests);
+  const notifications = buildNotifications(user, sessions, visibleRequests);
 
   useEffect(() => {
     writeDb(db);
@@ -307,6 +328,12 @@ export default function App() {
 
   // Record both sides of a booking in this browser's workspace.
   const createSession = (payload) => {
+    if (session) {
+      return bookSession(session, payload).then((booking) => {
+        applyBooking(booking, { studentName: user.name, tutorName: payload.tutorName });
+        return booking;
+      });
+    }
     if (!user) return null;
     const stamp = Date.now();
     const sessionId = `s${stamp}`;
@@ -346,6 +373,19 @@ export default function App() {
 
   // Tutor decisions update the request and its matching session together.
   const requestAction = (id, action, details = {}) => {
+    if (session) {
+      const command = {
+        confirmed: 'confirm',
+        suggested: 'suggest',
+        rejected: user.role === 'tutor' ? 'decline' : 'cancel',
+      }[action];
+      return changeRequest(session, id, command, details).then((booking) => {
+        applyBooking(booking, visibleRequests.find((request) => request.id === id));
+      }).catch((error) => {
+        if (error.status === 404 || error.status === 409) bookings.reload();
+        throw error;
+      });
+    }
     setDb((current) => {
       const matched = current.requests.find((item) => item.id === id);
       if (!matched) return current;
@@ -373,9 +413,34 @@ export default function App() {
     });
   };
 
+  const applyBooking = (booking, previous) => {
+    const item = toWorkspaceBooking(booking, previous);
+    bookings.update((current) => {
+      const nextRequests = current.requests.filter((request) => request.id !== item.id);
+      const nextSessions = current.sessions.filter((stored) => stored.id !== item.id);
+      if (item.status === 'Confirmed') {
+        nextSessions.push(item);
+        nextSessions.sort((first, second) => `${first.date} ${first.time}`.localeCompare(`${second.date} ${second.time}`));
+      } else {
+        nextRequests.unshift(item);
+      }
+      return { requests: nextRequests, sessions: nextSessions };
+    });
+    bookings.reload();
+    if (availabilityPage) tutorSchedule.reload();
+  };
+
   // Slots are stored as objects so a published in-person hour keeps its mode and
   // meeting place all the way to the booking form.
   const addAvailability = (tutorId, date, slot) => {
+    if (session) {
+      return publishSlot(session, date, slot).then((published) => {
+        if (published.date >= rangeStart && published.date <= rangeEnd) {
+          tutorSchedule.update((current) => [...current.filter((item) => item.id !== published.id), published]);
+        }
+        if (availabilityPage) tutorSchedule.reload();
+      });
+    }
     setDb((current) => {
       const existing = current.availability?.[tutorId]?.[date] || [];
       if (existing.some((item) => slotKey(item) === slotKey(slot))) return current;
@@ -392,14 +457,23 @@ export default function App() {
     });
   };
 
-  const removeAvailability = (tutorId, date, key) => {
+  const removeAvailability = (tutorId, date, slot) => {
+    if (session) {
+      return deleteSlot(session, slot.id).then(() => {
+        tutorSchedule.update((current) => current.filter((item) => item.id !== slot.id));
+        tutorSchedule.reload();
+      }).catch((error) => {
+        if (error.status === 404 || error.status === 409) tutorSchedule.reload();
+        throw error;
+      });
+    }
     setDb((current) => ({
       ...current,
       availability: {
         ...current.availability,
         [tutorId]: {
           ...(current.availability?.[tutorId] || {}),
-          [date]: (current.availability?.[tutorId]?.[date] || []).filter((item) => slotKey(item) !== key),
+          [date]: (current.availability?.[tutorId]?.[date] || []).filter((item) => slotKey(item) !== slotKey(slot)),
         },
       },
     }));
@@ -411,9 +485,16 @@ export default function App() {
     </TutorDirectory>
   );
   const renderBooking = (bookingTutors) => (
-    <FormPage user={user} requests={visibleRequests} tutors={bookingTutors} availability={db.availability} onCreateSession={createSession} onAddAvailability={addAvailability} onRequestAction={requestAction} />
+    <FormPage key={search} user={user} session={session} requests={visibleRequests} tutors={bookingTutors} availability={availability} onCreateSession={createSession} onAddAvailability={addAvailability} onRequestAction={requestAction} />
   );
-  const bookingNeedsDirectory = user?.role === 'student' && new URLSearchParams(location.search).get('mode') !== 'review';
+  const bookingNeedsDirectory = user?.role === 'student' && formMode !== 'review';
+  const bookingIsDecision = formMode === 'review' || formMode === 'suggest';
+  const renderWithBookings = (content) => (
+    <>
+      <WorkspaceStatus query={bookings} label="requests and sessions" />
+      {(!session || bookings.data) && content}
+    </>
+  );
 
   return (
     <Routes>
@@ -435,18 +516,18 @@ export default function App() {
               onDismissAuthWarning={() => setAuthWarning('')}
             >
               <Routes>
-                <Route path="/" element={<DashboardPage user={user} sessions={db.sessions} requests={visibleRequests} tutors={tutors} availability={db.availability} />} />
+                <Route path="/" element={<DashboardPage user={user} sessions={sessions} requests={visibleRequests} tutors={tutors} availability={availability} bookingsQuery={bookings} availabilityQuery={tutorSchedule} />} />
                 <Route path="/find" element={renderDirectory((directory) => <FindTutorPage tutors={directory} />)} />
-                <Route path="/sessions" element={<SessionsPage user={user} sessions={db.sessions} requests={visibleRequests} availability={db.availability} />} />
-                <Route path="/activity" element={<ActivityPage user={user} notifications={notifications} />} />
-                <Route path="/notifications" element={<ActivityPage user={user} notifications={notifications} notificationsOnly />} />
-                <Route path="/requests" element={<RequestsPage user={user} requests={visibleRequests} onRequestAction={requestAction} />} />
-                <Route path="/availability" element={<AvailabilityPage user={user} tutors={tutors} availability={db.availability} onAddAvailability={addAvailability} onRemoveAvailability={removeAvailability} />} />
+                <Route path="/sessions" element={renderWithBookings(<SessionsPage user={user} sessions={sessions} requests={visibleRequests} availability={availability} availabilityQuery={tutorSchedule} selectedDate={selectedDate} onDateChange={selectCalendarDate} />)} />
+                <Route path="/activity" element={renderWithBookings(<ActivityPage notifications={notifications} />)} />
+                <Route path="/notifications" element={renderWithBookings(<ActivityPage notifications={notifications} notificationsOnly />)} />
+                <Route path="/requests" element={renderWithBookings(<RequestsPage user={user} requests={session ? [...visibleRequests, ...sessions] : visibleRequests} onRequestAction={requestAction} />)} />
+                <Route path="/availability" element={<AvailabilityPage user={user} tutors={tutors} availability={availability} availabilityQuery={tutorSchedule} selectedDate={selectedDate} onDateChange={selectCalendarDate} onAddAvailability={addAvailability} onRemoveAvailability={removeAvailability} />} />
                 <Route path="/subjects" element={<SubjectsPage user={user} onUpdateTutor={saveProfile} />} />
                 <Route path="/study-plan" element={<StudyPlanPage renderDirectory={renderDirectory} />} />
                 <Route path="/profile" element={<ProfilePage key={user?.id} user={user} onSave={saveProfile} />} />
-                <Route path="/tutor/:id" element={renderDirectory((directory) => <TutorDetailPage user={user} tutors={directory} availability={db.availability} />)} />
-                <Route path="/booking" element={bookingNeedsDirectory ? renderDirectory(renderBooking) : renderBooking(tutors)} />
+                <Route path="/tutor/:id" element={<TutorDetailPage key={pathname} user={user} session={session} tutors={tutors} availability={availability} />} />
+                <Route path="/booking" element={bookingNeedsDirectory ? renderDirectory(renderBooking) : bookingIsDecision ? renderWithBookings(renderBooking(tutors)) : renderBooking(tutors)} />
                 <Route path="/form" element={<Navigate to="/booking" replace />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>

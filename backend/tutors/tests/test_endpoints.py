@@ -104,7 +104,10 @@ class ReadModelTest(TutorsBaseTest):
         self.assertEqual(r.json()["sessions"], [])
         cas.transition_session(b, PENDING, status=CONFIRMED)
         r2 = self.sc.get("/api/sessions/")
-        self.assertEqual(len(r2.json()["sessions"]), 1)
+        sessions = r2.json()["sessions"]
+        self.assertEqual(len(sessions), 1)
+        self.assertEqual(sessions[0]["student_name"], self.student.full_name)
+        self.assertEqual(sessions[0]["tutor_name"], self.tutor.full_name)
 
     def test_tutor_discovery_and_slots(self):
         r = self.sc.get("/api/tutors/")
@@ -146,6 +149,20 @@ class ReadModelTest(TutorsBaseTest):
         r2 = self.tc.get(f"/api/availability/?date={today}")
         self.assertTrue(r2.json()["slots"][0]["reserved"])
         self.assertEqual(r2.json()["slots"][0]["reserved_session"], str(b.pk))
+
+    def test_availability_date_range_is_inclusive_and_scoped_to_the_tutor(self):
+        first = self.make_slot(self.tutor, "2099-05-04", "09:00")
+        last = self.make_slot(self.tutor, "2099-05-10", "09:00")
+        self.make_slot(self.tutor, "2099-05-11", "09:00")
+        self.make_slot(self.make_tutor(), "2099-05-04", "10:00")
+
+        response = self.tc.get("/api/availability/?start=2099-05-04&end=2099-05-10")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["start"], "2099-05-04")
+        self.assertEqual(response.json()["end"], "2099-05-10")
+        self.assertEqual([slot["id"] for slot in response.json()["slots"]], [str(first.pk), str(last.pk)])
+        self.assertEqual(self.tc.get("/api/availability/?start=2099-05-04&end=2099-05-11").status_code, 400)
+        self.assertEqual(self.sc.get("/api/availability/?start=2099-05-04&end=2099-05-10").status_code, 403)
 
     def test_actions_matrix(self):
         slot = self.make_slot(self.tutor, "2099-04-10", "09:00")
