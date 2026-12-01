@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ConfirmModal } from '@/components/ConfirmModal';
@@ -10,13 +18,11 @@ import { LabeledInput } from '@/components/LabeledInput';
 import { SelectField } from '@/components/SelectField';
 import {
   Avatar,
-  Badge,
   Card,
   Chip,
   EmptyState,
   ErrorState,
   InlineMessage,
-  KeyValue,
   LabeledTextArea,
   LoadingState,
   Screen,
@@ -31,10 +37,10 @@ import {
   sortSlots,
   TIME_CHOICES,
 } from '@/lib/booking';
-import { formatDate, isValidDate, localDate, nextDates } from '@/lib/datetime';
+import { formatDate, isValidDate, localDate, monthShort, nextDates } from '@/lib/datetime';
 import { useAuth } from '@/stores/AuthProvider';
 import type { Booking, BookingMode, TutorDetail, TutorSummary } from '@/lib/types';
-import { colors, fonts, radii, shadows, spacing } from '@/theme';
+import { colors, fonts, radii, spacing } from '@/theme';
 
 interface BookingData {
   tutors: TutorSummary[];
@@ -50,6 +56,7 @@ function firstParam(value: string | string[] | undefined): string {
 
 export default function BookingScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     tutorId?: string;
     slotId?: string;
@@ -88,6 +95,9 @@ export default function BookingScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [success, setSuccess] = useState<Booking | null>(null);
+  // Measured height of the sticky bottom bar (summary line + button + OS
+  // inset) so the scroll content can always clear it.
+  const [bottomBarHeight, setBottomBarHeight] = useState(0);
 
   const tokenRef = useRef(makeClientToken());
 
@@ -158,13 +168,6 @@ export default function BookingScreen() {
     setNotes('');
     setFormError(null);
   }
-
-  const activeLocation =
-    customMode && mode === 'Offline'
-      ? location.trim()
-      : selectedSlot?.mode === 'Offline'
-        ? selectedSlot.location
-        : '';
 
   const activeMode: BookingMode = customMode ? mode : selectedSlot?.mode ?? 'Online';
   const activeTime = customMode ? customTime : selectedSlot?.time ?? '';
@@ -258,54 +261,94 @@ export default function BookingScreen() {
 
   if (success) {
     return (
-      <Screen>
-        <ScreenHeader title="Request sent" onBack={() => router.back()} homeLink />
-        <Card tone="success" style={{ gap: spacing.md }}>
-          <View style={successHeadStyles}>
-            <View style={successMarkStyles}>
-              <Ionicons name="checkmark" size={26} color={colors.surface} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={successTitleStyles}>You're on the tutor's radar.</Text>
-              <Text style={successBodyStyles}>
-                Your request is pending. The tutor can confirm it or suggest another time.
-              </Text>
-            </View>
-          </View>
-          <KeyValue label="Subject" value={success.subject} strong />
-          <KeyValue label="When" value={`${formatDate(success.date)} at ${success.time}`} strong />
-          <KeyValue label="Mode" value={success.mode} />
-          {success.location ? <KeyValue label="Location" value={success.location} /> : null}
-          <KeyValue label="Status" value={success.display_status || success.status} />
-        </Card>
-        <PrimaryButton
-          label="View my requests"
-          onPress={() => router.replace('/(tabs)/requests')}
-        />
-        <View style={{ gap: spacing.sm }}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.replace('/(tabs)/dashboard')}
-            style={({ pressed }) => [secondaryWideStyles, pressed ? { opacity: 0.8 } : null]}
+      <KeyboardAvoidingView style={fullScreenStyles} behavior="padding">
+        <SafeAreaView style={fullScreenStyles} edges={['top', 'left', 'right']}>
+          <ScrollView
+            style={flexOneStyles}
+            contentContainerStyle={successContentStyles}
+            keyboardShouldPersistTaps="handled"
           >
-            <Text style={secondaryWideTextStyles}>Back to dashboard</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={startAnother}
-            style={({ pressed }) => [secondaryWideStyles, pressed ? { opacity: 0.8 } : null]}
-          >
-            <Text style={secondaryWideTextStyles}>Book another session</Text>
-          </Pressable>
-        </View>
-      </Screen>
+            {/* One light-green card: 16px radius, 1px green border, 20px inner
+                padding so the text never touches the edges. */}
+            <View style={successCardStyles}>
+              <View style={successHeroStyles}>
+                <View style={successIconStyles}>
+                  <Ionicons name="checkmark" size={32} color={colors.surface} />
+                </View>
+                <Text style={successTitleStyles}>Request sent!</Text>
+                <Text style={successSubtitleStyles}>
+                  The tutor will confirm or suggest another time.
+                </Text>
+              </View>
+
+              {/* Detail rows: label left, value right, thin dividers in between. */}
+              <View style={successDetailsStyles}>
+                <View style={successRowStyles}>
+                  <Text style={successRowLabelStyles}>Subject</Text>
+                  <Text style={successRowValueStyles}>{success.subject}</Text>
+                </View>
+                <View style={successDividerStyles} />
+                <View style={successRowStyles}>
+                  <Text style={successRowLabelStyles}>When</Text>
+                  <Text style={successRowValueStyles}>
+                    {formatDate(success.date)} at {success.time}
+                  </Text>
+                </View>
+                <View style={successDividerStyles} />
+                <View style={successRowStyles}>
+                  <Text style={successRowLabelStyles}>Mode</Text>
+                  <Text style={successRowValueStyles}>{success.mode}</Text>
+                </View>
+                {success.location ? (
+                  <>
+                    <View style={successDividerStyles} />
+                    <View style={successRowStyles}>
+                      <Text style={successRowLabelStyles}>Location</Text>
+                      <Text style={successRowValueStyles}>{success.location}</Text>
+                    </View>
+                  </>
+                ) : null}
+                <View style={successDividerStyles} />
+                <View style={successRowStyles}>
+                  <Text style={successRowLabelStyles}>Status</Text>
+                  <View style={pendingPillStyles}>
+                    <Text style={pendingPillTextStyles}>{success.display_status || success.status}</Text>
+                  </View>
+                </View>
+              </View>
+            </View>
+
+            {/* Actions with 12px spacing: primary, outlined, text link. */}
+            <View style={successActionsStyles}>
+              <PrimaryButton
+                label="View my requests"
+                onPress={() => router.replace('/(tabs)/requests')}
+              />
+              <Pressable
+                accessibilityRole="button"
+                onPress={startAnother}
+                style={({ pressed }) => [secondaryWideStyles, pressed ? { opacity: 0.8 } : null]}
+              >
+                <Text style={secondaryWideTextStyles}>Book another session</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.replace('/(tabs)/dashboard')}
+                style={({ pressed }) => [textLinkStyles, pressed ? { opacity: 0.7 } : null]}
+              >
+                <Text style={textLinkTextStyles}>Back to dashboard</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </KeyboardAvoidingView>
     );
   }
 
   if (loading && !data) {
     return (
       <Screen>
-        <ScreenHeader title="Book a session" onBack={() => router.back()} homeLink />
+        <ScreenHeader title="Book a session" onBack={() => router.back()} />
         <LoadingState label="Loading booking options..." />
       </Screen>
     );
@@ -314,7 +357,7 @@ export default function BookingScreen() {
   if (error && !data) {
     return (
       <Screen>
-        <ScreenHeader title="Book a session" onBack={() => router.back()} homeLink />
+        <ScreenHeader title="Book a session" onBack={() => router.back()} />
         <ErrorState message={error} onRetry={reload} />
       </Screen>
     );
@@ -323,7 +366,7 @@ export default function BookingScreen() {
   if (!tutor) {
     return (
       <Screen>
-        <ScreenHeader title="Book a session" onBack={() => router.back()} homeLink />
+        <ScreenHeader title="Book a session" onBack={() => router.back()} />
         <EmptyState
           icon="people-outline"
           title="No tutors available yet."
@@ -342,290 +385,416 @@ export default function BookingScreen() {
   }));
 
   return (
-    <Screen onRefresh={refresh} refreshing={refreshing}>
-      <ScreenHeader
-        eyebrow="Booking"
-        title={`Request a session with ${tutorName}`}
-        subtitle="Pick a published slot or ask for a custom time, then describe what you need help with."
-        onBack={() => router.back()}
-        homeLink
-      />
-
-      {!isStudent ? (
-        <InlineMessage tone="warning">
-          Only student accounts can create bookings. Switch to a student account to request a
-          session.
-        </InlineMessage>
-      ) : null}
-
-      <Card style={{ gap: spacing.md }}>
-        <SectionHeading title="Tutor and subject" subtitle="Start with the person who can help." />
-        {!initialTutorId ? (
-          <SelectField
-            label="Tutor"
-            value={tutor.id}
-            options={tutorOptions}
-            onSelect={changeTutor}
-            searchable
-          />
-        ) : null}
-        <SelectField
-          label="Subject"
-          value={subject}
-          options={(tutor.subjects ?? []).map((item) => ({ value: item, label: item }))}
-          onSelect={setSubject}
-          placeholder="Choose a subject"
-        />
-        <View style={miniProfileStyles}>
-          <Avatar name={tutorName} accent={tutor.accent || colors.primary} size={40} />
-          <View style={{ flex: 1 }}>
-            <Text style={miniNameStyles}>{tutorName}</Text>
-            <Text style={miniMetaStyles}>
-              {tutor.rating ? `${tutor.rating.toFixed(1)} rating` : 'New tutor'} -{' '}
-              {tutor.sessions_count} sessions
-            </Text>
-          </View>
-          <Badge
-            label={`${tutor.open_slots_next_7d} open`}
-            tone={tutor.open_slots_next_7d ? 'success' : 'neutral'}
-          />
-        </View>
-      </Card>
-
-      <Card style={{ gap: spacing.md }}>
-        <SectionHeading title="Schedule" subtitle="Use a visible slot or ask for another time." />
-        <View style={choiceRowStyles}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: !customMode }}
-            onPress={() => chooseCustom(false)}
-            style={({ pressed }) => [
-              choiceStyles,
-              !customMode ? choiceSelectedStyles : null,
-              pressed ? { opacity: 0.85 } : null,
-            ]}
-          >
-            <Text style={!customMode ? choiceTitleSelectedStyles : choiceTitleStyles}>
-              Available slot
-            </Text>
-            <Text style={choiceBodyStyles}>Pick what the tutor published.</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: customMode }}
-            onPress={() => chooseCustom(true)}
-            style={({ pressed }) => [
-              choiceStyles,
-              customMode ? choiceSelectedStyles : null,
-              pressed ? { opacity: 0.85 } : null,
-            ]}
-          >
-            <Text style={customMode ? choiceTitleSelectedStyles : choiceTitleStyles}>
-              Custom time
-            </Text>
-            <Text style={choiceBodyStyles}>Ask the tutor to fit you in.</Text>
-          </Pressable>
-        </View>
-
-        {!customMode ? (
-          <View style={{ gap: spacing.md }}>
-            <DateStrip
-              dates={weekDates}
-              selected={selectedDate}
-              onSelect={(date) => {
-                setSelectedDate(date);
-                setSelectedSlotId('');
-              }}
-              counts={slotCounts}
+    <KeyboardAvoidingView style={fullScreenStyles} behavior="padding">
+      <SafeAreaView style={fullScreenStyles} edges={['top', 'left', 'right']}>
+        <ScrollView
+          style={flexOneStyles}
+          contentContainerStyle={[bookingContentStyles, { paddingBottom: bottomBarHeight || undefined }]}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={refresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
             />
-            {dateSlots.length === 0 ? (
-              <EmptyState
-                icon="calendar-clear-outline"
-                title="No slots on this day"
-                body="Choose another day or switch to a custom time request."
-              />
-            ) : (
-              <View style={{ gap: spacing.sm }}>
-                {dateSlots.map((slot) => {
-                  const chosen = slot.id === selectedSlotId;
-                  return (
-                    <Pressable
-                      key={slot.id}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: chosen, disabled: slot.reserved }}
-                      disabled={slot.reserved}
-                      onPress={() => setSelectedSlotId(slot.id)}
-                      style={({ pressed }) => [
-                        slotStyles,
-                        chosen ? slotSelectedStyles : null,
-                        slot.reserved ? { opacity: 0.5 } : null,
-                        pressed ? { opacity: 0.8 } : null,
-                      ]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={slotTimeStyles}>{slot.time}</Text>
-                        <Text style={slotMetaStyles}>
-                          {slot.mode}
-                          {slot.mode === 'Offline' && slot.location ? ` - ${slot.location}` : ''}
-                        </Text>
-                        <Text style={slotMetaStyles}>{slot.duration} minutes</Text>
-                      </View>
-                      {slot.reserved ? (
-                        <Badge label="Reserved" tone="danger" />
-                      ) : chosen ? (
-                        <Ionicons name="checkmark-circle" size={22} color={colors.primary} />
-                      ) : (
-                        <Ionicons name="ellipse-outline" size={22} color={colors.faint} />
-                      )}
-                    </Pressable>
-                  );
-                })}
+          }
+        >
+          <ScreenHeader
+            title="Book a session"
+            subtitle="Pick a published slot or ask for a custom time."
+            onBack={() => router.back()}
+          />
+
+          {!isStudent ? (
+            <InlineMessage tone="warning">
+              Only student accounts can create bookings. Switch to a student account to request a
+              session.
+            </InlineMessage>
+          ) : null}
+
+          {/* One compact card: the tutor identity (avatar, name, status) with a
+              small "N slots open" label, plus the subject (and tutor, when the
+              screen was not opened from a tutor's page) pickers. */}
+          <Card style={{ gap: spacing.sm }}>
+            <View style={tutorRowStyles}>
+              <Avatar name={tutorName} accent={tutor.accent || colors.primary} size={40} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={tutorNameStyles}>{tutorName}</Text>
+                <Text style={tutorMetaStyles}>
+                  {tutor.rating ? `${tutor.rating.toFixed(1)} rating` : 'New tutor'}
+                </Text>
               </View>
-            )}
-          </View>
-        ) : (
-          <View style={{ gap: spacing.md }}>
-            <DateStrip dates={nextDates(14)} selected={customDate} onSelect={setCustomDate} />
-            <LabeledInput
-              label="Date (YYYY-MM-DD)"
-              value={customDate}
-              onChangeText={setCustomDate}
-              placeholder="2026-11-20"
-              autoCapitalize="none"
-              hint="The tutor can accept, decline, or suggest another time."
-            />
-            <View style={{ gap: spacing.sm }}>
-              <Text style={fieldLabelStyles}>Preferred time</Text>
-              <View style={chipRowStyles}>
-                {TIME_CHOICES.map((time) => (
-                  <Chip
-                    key={time}
-                    label={time}
-                    selected={customTime === time}
-                    onPress={() => setCustomTime(time)}
-                  />
-                ))}
-              </View>
+              <Text style={[slotOpenLabelStyles, tutor.open_slots_next_7d ? null : { color: colors.faint }]}>
+                {tutor.open_slots_next_7d} {tutor.open_slots_next_7d === 1 ? 'slot' : 'slots'} open
+              </Text>
             </View>
-            <View style={{ gap: spacing.sm }}>
-              <Text style={fieldLabelStyles}>Session mode</Text>
-              <View style={chipRowStyles}>
-                {(['Online', 'Offline'] as BookingMode[]).map((option) => (
-                  <Chip
-                    key={option}
-                    label={option}
-                    selected={mode === option}
-                    onPress={() => {
-                      setMode(option);
-                      if (option === 'Online') {
-                        setLocation('');
-                      }
-                    }}
-                  />
-                ))}
-              </View>
-            </View>
-            {mode === 'Offline' ? (
-              <LabeledInput
-                label="Meeting location"
-                value={location}
-                onChangeText={setLocation}
-                placeholder="e.g. Library study zone, 2nd floor"
+            {!initialTutorId ? (
+              <SelectField
+                label="Tutor"
+                value={tutor.id}
+                options={tutorOptions}
+                onSelect={changeTutor}
+                searchable
               />
             ) : null}
-            <InlineMessage tone="info">
-              The request stays pending until the tutor accepts your preferred time.
-            </InlineMessage>
-          </View>
-        )}
-      </Card>
+            <SelectField
+              label="Subject"
+              value={subject}
+              options={(tutor.subjects ?? []).map((item) => ({ value: item, label: item }))}
+              onSelect={setSubject}
+              placeholder="Choose a subject"
+            />
+          </Card>
 
-      <Card style={{ gap: spacing.md }}>
-        <SectionHeading title="What do you need help with?" subtitle="A little context helps the tutor prepare." />
-        <LabeledTextArea
-          label="Topic"
-          value={topic}
-          onChangeText={setTopic}
-          placeholder="e.g. I can calculate eigenvalues but do not understand what they mean visually."
+          <Card style={{ gap: spacing.sm }}>
+            <SectionHeading title="Schedule" subtitle="Use a visible slot or ask for another time." />
+            <View style={segmentedStyles}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: !customMode }}
+                onPress={() => chooseCustom(false)}
+                style={({ pressed }) => [
+                  segmentStyles,
+                  !customMode ? segmentSelectedStyles : null,
+                  pressed ? { opacity: 0.9 } : null,
+                ]}
+              >
+                <Text style={!customMode ? segmentTitleSelectedStyles : segmentTitleStyles}>
+                  Available slot
+                </Text>
+                <Text style={!customMode ? segmentDescSelectedStyles : segmentDescStyles}>
+                  Published times
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: customMode }}
+                onPress={() => chooseCustom(true)}
+                style={({ pressed }) => [
+                  segmentStyles,
+                  customMode ? segmentSelectedStyles : null,
+                  pressed ? { opacity: 0.9 } : null,
+                ]}
+              >
+                <Text style={customMode ? segmentTitleSelectedStyles : segmentTitleStyles}>
+                  Custom time
+                </Text>
+                <Text style={customMode ? segmentDescSelectedStyles : segmentDescStyles}>
+                  Ask for a time
+                </Text>
+              </Pressable>
+            </View>
+
+            {!customMode ? (
+              <View style={{ gap: spacing.sm }}>
+                <DateStrip
+                  dates={weekDates}
+                  selected={selectedDate}
+                  onSelect={(date) => {
+                    setSelectedDate(date);
+                    setSelectedSlotId('');
+                  }}
+                  counts={slotCounts}
+                  monthLabel={`${monthShort(selectedDate)} ${selectedDate.slice(0, 4)}`}
+                />
+                {dateSlots.length === 0 ? (
+                  <EmptyState
+                    icon="calendar-clear-outline"
+                    title="No slots on this day"
+                    body="Choose another day or switch to a custom time request."
+                  />
+                ) : (
+                  <View style={{ gap: spacing.sm }}>
+                    {dateSlots.map((slot) => {
+                      const chosen = slot.id === selectedSlotId;
+                      // One tidy line: "15:00 • Online • 60 min" (location
+                      // joins in for offline slots).
+                      const slotLine = [
+                        slot.time,
+                        slot.mode,
+                        slot.mode === 'Offline' && slot.location ? slot.location : null,
+                        `${slot.duration} min`,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ');
+                      return (
+                        <Pressable
+                          key={slot.id}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: chosen, disabled: slot.reserved }}
+                          accessibilityLabel={slotLine}
+                          disabled={slot.reserved}
+                          onPress={() => setSelectedSlotId(slot.id)}
+                          style={({ pressed }) => [
+                            slotRowStyles,
+                            chosen ? slotRowSelectedStyles : null,
+                            slot.reserved ? slotRowReservedStyles : null,
+                            pressed ? { opacity: 0.85 } : null,
+                          ]}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={[slotLineStyles, slot.reserved ? { color: colors.faint } : null]}
+                          >
+                            {slotLine}
+                          </Text>
+                          {slot.reserved ? (
+                            <View style={reservedPillStyles}>
+                              <Text style={reservedPillTextStyles}>Reserved</Text>
+                            </View>
+                          ) : chosen ? (
+                            <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+                          ) : (
+                            <Ionicons name="ellipse-outline" size={20} color={colors.faint} />
+                          )}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
+            ) : (
+              <View style={{ gap: spacing.sm }}>
+                <DateStrip
+                  dates={nextDates(14)}
+                  selected={customDate}
+                  onSelect={setCustomDate}
+                  monthLabel={`${monthShort(customDate)} ${customDate.slice(0, 4)}`}
+                />
+                <LabeledInput
+                  label="Date (YYYY-MM-DD)"
+                  value={customDate}
+                  onChangeText={setCustomDate}
+                  placeholder="2026-11-20"
+                  autoCapitalize="none"
+                  hint="The tutor can accept, decline, or suggest another time."
+                />
+                <View style={{ gap: spacing.sm }}>
+                  <Text style={fieldLabelStyles}>Preferred time</Text>
+                  <View style={chipRowStyles}>
+                    {TIME_CHOICES.map((time) => (
+                      <Chip
+                        key={time}
+                        label={time}
+                        selected={customTime === time}
+                        onPress={() => setCustomTime(time)}
+                      />
+                    ))}
+                  </View>
+                </View>
+                <View style={{ gap: spacing.sm }}>
+                  <Text style={fieldLabelStyles}>Session mode</Text>
+                  <View style={chipRowStyles}>
+                    {(['Online', 'Offline'] as BookingMode[]).map((option) => (
+                      <Chip
+                        key={option}
+                        label={option}
+                        selected={mode === option}
+                        onPress={() => {
+                          setMode(option);
+                          if (option === 'Online') {
+                            setLocation('');
+                          }
+                        }}
+                      />
+                    ))}
+                  </View>
+                </View>
+                {mode === 'Offline' ? (
+                  <LabeledInput
+                    label="Meeting location"
+                    value={location}
+                    onChangeText={setLocation}
+                    placeholder="e.g. Library study zone, 2nd floor"
+                  />
+                ) : null}
+                <InlineMessage tone="info">
+                  The request stays pending until the tutor accepts your preferred time.
+                </InlineMessage>
+              </View>
+            )}
+          </Card>
+
+          <Card style={{ gap: spacing.sm }}>
+            <SectionHeading
+              title="What do you need help with?"
+              subtitle="A little context helps the tutor prepare."
+            />
+            <LabeledInput
+              label="Topic"
+              value={topic}
+              onChangeText={setTopic}
+              placeholder="What do you want to focus on?"
+            />
+            <LabeledTextArea
+              label="Additional notes (optional)"
+              value={notes}
+              onChangeText={setNotes}
+              placeholder="Anything else the tutor should know?"
+              minHeight={70}
+            />
+          </Card>
+
+          {formError ? <InlineMessage tone="danger">{formError}</InlineMessage> : null}
+        </ScrollView>
+
+        {/* Sticky bottom bar: one summary line ("Tutor • Date • Mode") directly
+            above the full-width submit button; the bottom padding clears the
+            system navigation. The measured bar height becomes the scroll
+            content's bottom padding so nothing hides behind the bar. */}
+        <View
+          onLayout={(event) => setBottomBarHeight(event.nativeEvent.layout.height)}
+          style={[stickyBarStyles, { paddingBottom: insets.bottom + spacing.sm }]}
+        >
+          <Text numberOfLines={1} style={summaryLineStyles}>
+            {`${tutorName} • ${activeDate ? formatDate(activeDate) : 'Choose a date'} • ${activeMode}`}
+          </Text>
+          <PrimaryButton
+            label={submitting ? 'Sending request...' : 'Submit request'}
+            loading={submitting}
+            disabled={!isStudent}
+            onPress={handleSubmit}
+          />
+        </View>
+
+        <ConfirmModal
+          visible={reviewOpen}
+          title="Send this request?"
+          message={
+            activeDate
+              ? `${subject} on ${formatDate(activeDate)}${
+                  activeTime ? ` at ${activeTime}` : ''
+                } with ${tutorName} - ${activeMode}. It will appear as Pending until the tutor responds.`
+              : undefined
+          }
+          confirmLabel="Send request"
+          loading={submitting}
+          onConfirm={sendRequest}
+          onCancel={() => setReviewOpen(false)}
         />
-        <LabeledTextArea
-          label="Additional notes (optional)"
-          value={notes}
-          onChangeText={setNotes}
-          placeholder="Anything else the tutor should know?"
-          minHeight={70}
-        />
-      </Card>
-
-      <Card style={{ gap: spacing.sm }}>
-        <SectionHeading title="Live summary" />
-        <KeyValue label="Tutor" value={tutorName} />
-        <KeyValue label="Subject" value={subject || 'Choose a subject'} strong />
-        <KeyValue
-          label="When"
-          value={activeDate ? `${formatDate(activeDate)}${activeTime ? ` at ${activeTime}` : ''}` : 'Choose a time'}
-        />
-        <KeyValue label="Mode" value={activeMode} />
-        <KeyValue label="Type" value={customMode ? 'Custom request' : 'Published slot'} />
-        {activeLocation ? <KeyValue label="Location" value={activeLocation} /> : null}
-      </Card>
-
-      {formError ? <InlineMessage tone="danger">{formError}</InlineMessage> : null}
-
-      <PrimaryButton
-        label={submitting ? 'Sending request...' : 'Submit request'}
-        loading={submitting}
-        disabled={!isStudent}
-        onPress={handleSubmit}
-      />
-
-      <ConfirmModal
-        visible={reviewOpen}
-        title="Send this request?"
-        message={
-          activeDate
-            ? `${subject} on ${formatDate(activeDate)}${
-                activeTime ? ` at ${activeTime}` : ''
-              } with ${tutorName} - ${activeMode}. It will appear as Pending until the tutor responds.`
-            : undefined
-        }
-        confirmLabel="Send request"
-        loading={submitting}
-        onConfirm={sendRequest}
-        onCancel={() => setReviewOpen(false)}
-      />
-    </Screen>
+      </SafeAreaView>
+    </KeyboardAvoidingView>
   );
 }
 
-const successHeadStyles = {
-  alignItems: 'center' as const,
-  flexDirection: 'row' as const,
+/* --- "Request sent" screen ------------------------------------------- */
+
+/* 16px screen padding; card sits in the upper-middle of the screen. */
+const successContentStyles = {
   gap: spacing.md,
+  paddingBottom: spacing.xl,
+  paddingHorizontal: spacing.md,
+  paddingTop: spacing.md,
 };
 
-const successMarkStyles = {
+/* ONE light-green card: thin green border, 16px radius, 20px inner padding. */
+const successCardStyles = {
+  backgroundColor: colors.primarySoft,
+  borderColor: colors.primary,
+  borderRadius: 16,
+  borderWidth: 1,
+  gap: 16,
+  padding: 20,
+};
+
+const successHeroStyles = {
+  alignItems: 'center' as const,
+  gap: 10,
+};
+
+/* Centered 64px green check. */
+const successIconStyles = {
   alignItems: 'center' as const,
   backgroundColor: colors.primary,
-  borderRadius: 24,
-  height: 48,
+  borderRadius: 32,
+  height: 64,
   justifyContent: 'center' as const,
-  width: 48,
+  width: 64,
 };
 
 const successTitleStyles = {
   color: colors.text,
   fontFamily: fonts.heading,
-  fontSize: 18,
-  fontWeight: '600' as const,
+  fontSize: 20,
+  fontWeight: '700' as const,
 };
 
-const successBodyStyles = {
+/* WCAG-AA secondary text: muted (#58616D on the light-green card ≈ 6:1). */
+const successSubtitleStyles = {
   color: colors.muted,
   fontFamily: fonts.body,
   fontSize: 13,
-  lineHeight: 19,
-  marginTop: 2,
+};
+
+const successDetailsStyles = {
+  alignSelf: 'stretch' as const,
+};
+
+const successRowStyles = {
+  alignItems: 'center' as const,
+  flexDirection: 'row' as const,
+  gap: spacing.sm,
+  justifyContent: 'space-between' as const,
+  paddingVertical: 10,
+};
+
+/* Thin green divider between detail rows. */
+const successDividerStyles = {
+  backgroundColor: 'rgba(11, 143, 104, 0.16)',
+  height: 1,
+};
+
+const successRowLabelStyles = {
+  color: colors.muted,
+  fontFamily: fonts.body,
+  fontSize: 13,
+  fontWeight: '600' as const,
+};
+
+const successRowValueStyles = {
+  color: colors.text,
+  flexShrink: 1,
+  fontFamily: fonts.body,
+  fontSize: 13,
+  fontWeight: '600' as const,
+  textAlign: 'right' as const,
+};
+
+/* Small amber "Pending" pill (the web's warning tone). */
+const pendingPillStyles = {
+  alignItems: 'center' as const,
+  backgroundColor: '#FEF3C7',
+  borderColor: '#F59E0B',
+  borderRadius: 999,
+  borderWidth: 1,
+  justifyContent: 'center' as const,
+  paddingHorizontal: 10,
+  paddingVertical: 3,
+};
+
+const pendingPillTextStyles = {
+  color: '#92400E',
+  fontFamily: fonts.body,
+  fontSize: 11,
+  fontWeight: '700' as const,
+};
+
+/* 12px spacing between the three actions. */
+const successActionsStyles = {
+  gap: 12,
+};
+
+const textLinkStyles = {
+  alignItems: 'center' as const,
+  paddingVertical: 4,
+};
+
+const textLinkTextStyles = {
+  color: colors.primaryDark,
+  fontFamily: fonts.body,
+  fontSize: 14,
+  fontWeight: '600' as const,
 };
 
 const secondaryWideStyles = {
@@ -645,7 +814,8 @@ const secondaryWideTextStyles = {
   fontWeight: '700' as const,
 };
 
-const miniProfileStyles = {
+/* Compact tutor row inside the merged tutor + subject card. */
+const tutorRowStyles = {
   alignItems: 'center' as const,
   backgroundColor: colors.surfaceSoft,
   borderRadius: radii.md,
@@ -654,89 +824,165 @@ const miniProfileStyles = {
   padding: spacing.sm,
 };
 
-const miniNameStyles = {
+const tutorNameStyles = {
   color: colors.text,
   fontFamily: fonts.body,
   fontSize: 14,
   fontWeight: '700' as const,
 };
 
-const miniMetaStyles = {
+const tutorMetaStyles = {
   color: colors.muted,
   fontFamily: fonts.body,
   fontSize: 11,
 };
 
-const choiceRowStyles = {
-  flexDirection: 'row' as const,
-  gap: spacing.sm,
+/* Small "N slots open" label on the tutor row (green when there are slots).
+   flexShrink 0: a long tutor name may wrap, but the label is never squeezed
+   or covered. */
+const slotOpenLabelStyles = {
+  color: colors.primaryDark,
+  flexShrink: 0,
+  fontFamily: fonts.body,
+  fontSize: 11,
+  fontWeight: '700' as const,
 };
 
-const choiceStyles = {
-  backgroundColor: colors.surface,
-  borderColor: colors.borderStrong,
-  borderRadius: radii.md,
-  borderWidth: 1,
+/* Segmented control: Available slot / Custom time. The selected segment is a
+   filled-green pill; the container is a soft-gray track. */
+const segmentedStyles = {
+  backgroundColor: colors.surfaceSoft,
+  borderRadius: radii.input,
+  flexDirection: 'row' as const,
+  gap: 4,
+  padding: 4,
+};
+
+const segmentStyles = {
+  alignItems: 'center' as const,
+  borderRadius: 6,
   flex: 1,
   gap: 2,
-  padding: spacing.sm,
+  paddingHorizontal: 10,
+  paddingVertical: 8,
 };
 
-const choiceSelectedStyles = {
-  backgroundColor: colors.primarySoft,
-  borderColor: colors.primary,
+const segmentSelectedStyles = {
+  backgroundColor: colors.primary,
 };
 
-const choiceTitleStyles = {
+const segmentTitleStyles = {
   color: colors.text,
   fontFamily: fonts.body,
   fontSize: 13,
   fontWeight: '700' as const,
 };
 
-const choiceTitleSelectedStyles = {
-  color: colors.primaryDark,
+const segmentTitleSelectedStyles = {
+  color: colors.surface,
   fontFamily: fonts.body,
   fontSize: 13,
   fontWeight: '700' as const,
 };
 
-const choiceBodyStyles = {
+const segmentDescStyles = {
   color: colors.muted,
   fontFamily: fonts.body,
   fontSize: 11,
   lineHeight: 15,
 };
 
-const slotStyles = {
+const segmentDescSelectedStyles = {
+  color: 'rgba(255,255,255,0.85)',
+  fontFamily: fonts.body,
+  fontSize: 11,
+  lineHeight: 15,
+};
+
+/* Time slot row: one line ("15:00 • Online • 60 min") + state icon.
+   Unselected = clean white; selected = light green fill + green border. */
+const slotRowStyles = {
   alignItems: 'center' as const,
-  backgroundColor: colors.surfaceSoft,
+  backgroundColor: colors.surface,
   borderColor: colors.border,
   borderRadius: radii.md,
   borderWidth: 1,
   flexDirection: 'row' as const,
   gap: spacing.sm,
-  padding: spacing.sm,
-  ...shadows.card,
+  minHeight: 50,
+  paddingHorizontal: spacing.md,
 };
 
-const slotSelectedStyles = {
+const slotRowSelectedStyles = {
   backgroundColor: colors.primarySoft,
   borderColor: colors.primary,
 };
 
-const slotTimeStyles = {
-  color: colors.text,
-  fontFamily: fonts.heading,
-  fontSize: 16,
-  fontWeight: '600' as const,
+/* Reserved row: grayed-out surface (the text is grayed inline). */
+const slotRowReservedStyles = {
+  backgroundColor: colors.surfaceSoft,
 };
 
-const slotMetaStyles = {
+/* Small "Reserved" pill: 12px text, 4px/10px padding - sits at the right
+   edge (16px row padding) in the same spot as the radio icon, centered. */
+const reservedPillStyles = {
+  alignItems: 'center' as const,
+  backgroundColor: colors.dangerSoft,
+  borderColor: colors.danger,
+  borderRadius: 999,
+  borderWidth: 1,
+  justifyContent: 'center' as const,
+  paddingHorizontal: 10,
+  paddingVertical: 4,
+};
+
+const reservedPillTextStyles = {
+  color: colors.danger,
+  fontFamily: fonts.body,
+  fontSize: 12,
+  fontWeight: '700' as const,
+};
+
+const slotLineStyles = {
+  color: colors.text,
+  flex: 1,
+  fontFamily: fonts.body,
+  fontSize: 13,
+  fontWeight: '500' as const,
+};
+
+/* Sticky bottom bar: 3-line summary + full-width submit button. */
+const fullScreenStyles = {
+  backgroundColor: colors.background,
+  flex: 1,
+};
+
+const flexOneStyles = {
+  flex: 1,
+};
+
+/* 16px screen padding, 8px spacing between blocks. */
+const bookingContentStyles = {
+  gap: spacing.sm,
+  paddingBottom: spacing.md,
+  paddingHorizontal: spacing.md,
+  paddingTop: spacing.md,
+};
+
+const stickyBarStyles = {
+  backgroundColor: colors.surface,
+  borderTopColor: colors.border,
+  borderTopWidth: 1,
+  gap: spacing.sm,
+  paddingHorizontal: spacing.md,
+  paddingTop: spacing.sm,
+};
+
+/* One-line sticky-bar summary ("Tutor • Date • Mode"). */
+const summaryLineStyles = {
   color: colors.muted,
   fontFamily: fonts.body,
-  fontSize: 11,
-  marginTop: 1,
+  fontSize: 12,
 };
 
 const fieldLabelStyles = {

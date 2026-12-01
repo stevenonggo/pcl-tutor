@@ -1,4 +1,4 @@
-import { type ComponentProps } from 'react';
+import { type ComponentProps, type ReactNode } from 'react';
 import {
   Text,
   TextInput,
@@ -16,6 +16,10 @@ interface LabeledInputBase {
   hint?: string;
   /** Validation/error message shown below the input; overrides `hint`. */
   error?: string;
+  /** Small trailing control rendered to the right of the input (show/hide
+   *  toggle, clear button). The input shrinks to make room; layout without
+   *  one is unchanged. */
+  endContent?: ReactNode;
   /** Outer container style. */
   containerStyle?: StyleProp<ViewStyle | TextStyle>;
 }
@@ -32,15 +36,18 @@ type LabeledInputProps = LabeledInputBase &
     style?: StyleProp<ViewStyle | TextStyle>;
   };
 
-export function LabeledInput({ label, hint, error, containerStyle, style, ...inputProps }: LabeledInputProps) {
+export function LabeledInput({ label, hint, error, containerStyle, style, endContent, ...inputProps }: LabeledInputProps) {
   return (
     <View style={{ gap: 7, ...containerStyle }}>
       <Text style={labelStyles}>{label}</Text>
-      <TextInput
-        placeholderTextColor={colors.faint}
-        style={[inputStyles, error ? { borderColor: colors.danger } : null, style]}
-        {...inputProps}
-      />
+      <View style={inputRowStyles}>
+        <TextInput
+          placeholderTextColor={colors.faint}
+          style={[inputStyles, { flex: 1 }, error ? { borderColor: colors.danger } : null, style]}
+          {...inputProps}
+        />
+        {endContent ? <View style={endContentStyles}>{endContent}</View> : null}
+      </View>
       {error ? (
         <Text style={errorStyles}>{error}</Text>
       ) : hint ? (
@@ -70,8 +77,19 @@ const inputStyles: StyleProp<ViewStyle | TextStyle> = {
   ...shadows.card,
 };
 
+const inputRowStyles: StyleProp<ViewStyle> = {
+  alignItems: 'center',
+  flexDirection: 'row',
+  gap: 8,
+};
+
+const endContentStyles: StyleProp<ViewStyle> = {
+  alignItems: 'center',
+  justifyContent: 'center',
+};
+
 const hintStyles: TextStyle = {
-  color: colors.faint,
+  color: colors.muted,
   fontFamily: fonts.body,
   fontSize: 12,
 };

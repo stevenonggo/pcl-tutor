@@ -150,7 +150,7 @@ const fieldStyles: StyleProp<ViewStyle> = {
   flexDirection: 'row',
   gap: spacing.sm,
   justifyContent: 'space-between',
-  minHeight: 46,
+  height: 44,
   paddingHorizontal: 13,
   ...shadows.card,
 };

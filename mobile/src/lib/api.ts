@@ -5,6 +5,12 @@ import type {
   ApiUser,
   AuthTokens,
   AvailabilitySlot,
+  AiCredentialStatus,
+  AiKeyValidation,
+  AiModel,
+  AiModelList,
+  AiModelValidation,
+  AiProvider,
   Booking,
   BookingActionPayload,
   BookingPayload,
@@ -14,7 +20,7 @@ import type {
   ProfileUpdatePayload,
   RegisterPayload,
   StudyPlan,
-  StudyPlanSettings,
+  StudyPlanGeneratePayload,
   TutorDetail,
   TutorSummary,
   UserRole,
@@ -147,6 +153,10 @@ async function toApiError(response: Response, fallback: string): Promise<ApiErro
       message = record.detail;
     } else if (typeof record.error === 'string') {
       message = record.error;
+    } else if (typeof record.message === 'string') {
+      // The AI endpoints answer some 4xx with { valid:false, message } -
+      // e.g. an SSRF-blocked custom endpoint; surface that reason.
+      message = record.message;
     } else {
       // DRF serializer errors: { "username": ["..."], "password": ["..."] }
       const firstList = Object.values(record).find(
@@ -363,17 +373,20 @@ export async function listActivity(): Promise<ActivityItem[]> {
 
 /**
  * POST /api/study-plan/generate/ - generate a plan through the backend's
- * OpenRouter proxy. The endpoint is unauthenticated in Phase 1 (documented
- * security risk, see docs/study-plan-security-risk.md), so it is called
- * without a token on purpose.
+ * OpenRouter proxy (legacy, no `model` field) or the BYOK branch (payload
+ * carries `model`/`endpoint`) using the user's server-stored key.
  *
- * The backend answers 502/503 with `fallback: true` when OpenRouter is
+ * The access token is attached when one exists: the BYOK branch identifies
+ * the credential owner with it (same as the web client). Without a `model`
+ * field the request is byte-for-byte the historical OpenRouter one.
+ *
+ * The backend answers 502/503 with `fallback: true` when the provider is
  * missing or failing; callers surface that as an "AI unavailable" state.
  */
-export async function generateStudyPlan(settings: StudyPlanSettings): Promise<StudyPlan> {
+export async function generateStudyPlan(settings: StudyPlanGeneratePayload): Promise<StudyPlan> {
   const response = await safeFetch(`${API_BASE}/study-plan/generate/`, {
     method: 'POST',
-    headers: jsonHeaders(false),
+    headers: jsonHeaders(true),
     body: JSON.stringify(settings),
   });
   if (!response.ok) {
@@ -389,4 +402,93 @@ export async function generateStudyPlan(settings: StudyPlanSettings): Promise<St
     ? `Live preview - generated with ${data.model} from your settings.`
     : undefined;
   return plan;
+}
+
+// ---------------------------------------------------------------------------
+// AI credentials (BYOK) - /api/ai/*
+//
+// Mirrors the web's aiKeysApi: the API key travels to the backend only in
+// the validate request, is stored encrypted server-side, and is never kept
+// on the device. Status/model endpoints attach the JWT through the shared
+// request pipeline, so token refresh applies to them as well.
+// ---------------------------------------------------------------------------
+
+/** GET /api/ai/providers/ - the supported providers (id + label + base). */
+export async function fetchAiProviders(): Promise<{ providers: AiProvider[] }> {
+  return requestJson<{ providers: AiProvider[] }>(
+    '/ai/providers/',
+    {},
+    'Could not load the AI providers.',
+  );
+}
+
+/**
+ * POST /api/ai/validate/ - validate a user-supplied key against the selected
+ * provider and store it encrypted on the server when valid.
+ */
+export async function validateAiKey(payload: {
+  provider: string;
+  apiKey: string;
+  endpoint?: string;
+}): Promise<AiKeyValidation> {
+  const body: Record<string, unknown> = { provider: payload.provider, api_key: payload.apiKey };
+  if (payload.endpoint?.trim()) {
+    body.endpoint = payload.endpoint.trim();
+  }
+  return requestJson<AiKeyValidation>(
+    '/ai/validate/',
+    { method: 'POST', body: JSON.stringify(body) },
+    'Key validation failed.',
+  );
+}
+
+/** GET /api/ai/status/ - what (if anything) is stored; no key material. */
+export async function fetchAiCredentialStatus(): Promise<AiCredentialStatus> {
+  return requestJson<AiCredentialStatus>('/ai/status/', {}, 'Could not load the AI key status.');
+}
+
+/**
+ * DELETE /api/ai/delete/ - clear the stored key for this account.
+ *
+ * Called on sign-out so the whole AI settings (key, provider, endpoint,
+ * model) come back to defaults at the next login: the key is
+ * account-scoped server-side, and a different account on the same device
+ * must submit its own key again. Idempotent; safe to call when nothing
+ * is stored.
+ */
+export async function clearAiCredentials(): Promise<{ deleted: boolean; message: string }> {
+  return requestJson<{ deleted: boolean; message: string }>(
+    '/ai/delete/',
+    { method: 'DELETE' },
+    'Could not clear the stored AI key.',
+  );
+}
+
+/** POST /api/ai/models/ - list models available through the stored key. */
+export async function fetchAiModels(payload: { endpoint?: string } = {}): Promise<AiModelList> {
+  const body: Record<string, unknown> = {};
+  if (payload.endpoint?.trim()) {
+    body.endpoint = payload.endpoint.trim();
+  }
+  return requestJson<AiModelList>(
+    '/ai/models/',
+    { method: 'POST', body: JSON.stringify(body) },
+    'Could not load the model list.',
+  );
+}
+
+/** POST /api/ai/validate-model/ - verify a model ID against the stored key. */
+export async function validateAiModel(payload: {
+  model: string;
+  endpoint?: string;
+}): Promise<AiModelValidation> {
+  const body: Record<string, unknown> = { model: payload.model };
+  if (payload.endpoint?.trim()) {
+    body.endpoint = payload.endpoint.trim();
+  }
+  return requestJson<AiModelValidation>(
+    '/ai/validate-model/',
+    { method: 'POST', body: JSON.stringify(body) },
+    'Model validation failed.',
+  );
 }

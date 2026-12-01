@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
   ScrollView,
   Text,
   View,
@@ -25,20 +24,24 @@ import { colors, radii, spacing } from '@/theme';
  */
 export default function LoginScreen() {
   const { signIn } = useAuth();
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit() {
-    if (!username.trim() || !password) {
-      setError('Enter your username and password.');
+    if (!email.trim() || !password) {
+      setError('Enter your email and password.');
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
-      await signIn(username.trim(), password);
+      // The backend identifies accounts by their Django username, and
+      // registration creates the username from the email - exactly like the
+      // website, so the entered email is sent as the username (lowercased,
+      // trimmed).
+      await signIn(email.trim().toLowerCase(), password);
       // Success: the (auth) group layout redirects to the tabs.
     } catch (err) {
       setError(
@@ -53,7 +56,7 @@ export default function LoginScreen() {
   return (
     <KeyboardAvoidingView
       style={screenStyles}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
     >
       <ScrollView contentContainerStyle={contentStyles} keyboardShouldPersistTaps="handled">
         <View style={brandStyles}>
@@ -65,13 +68,13 @@ export default function LoginScreen() {
 
         <View style={formStyles}>
           <LabeledInput
-            label="Username"
-            value={username}
-            onChangeText={setUsername}
-            placeholder="Your username"
+            label="Email"
+            value={email}
+            onChangeText={setEmail}
+            placeholder="you@example.com"
             autoCapitalize="none"
-            autoComplete="username"
-            keyboardType="default"
+            autoComplete="email"
+            keyboardType="email-address"
             returnKeyType="next"
           />
           <LabeledInput

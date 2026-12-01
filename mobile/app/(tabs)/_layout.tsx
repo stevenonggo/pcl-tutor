@@ -1,27 +1,20 @@
 import { Redirect, Tabs } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 import { ActivityIndicator, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 
 import { useAuth } from '@/stores/AuthProvider';
 import { colors, fonts, spacing } from '@/theme';
 
 /**
- * expo-router hands the tab bar a ColorValue (string | number | native),
- * but Ionicons only accepts string | NativeColorValue - normalize to a
- * concrete string to satisfy both sides.
- */
-function tabBarColor(color: unknown): string {
-  return typeof color === 'string' ? color : colors.primaryDark;
-}
-
-/**
- * Gate for the private (tabs) group: unauthenticated visitors are sent to
- * sign-in; while the stored session is being restored a full-screen loader
- * is shown instead of flashing the wrong screen.
+ * Gate for the main (tabs) route group: unauthenticated visitors are sent to
+ * sign-in; while the stored session is being restored a full-screen loader is
+ * shown instead of flashing the wrong screen.
  *
- * The tab set is role-based, mirroring the website's role-aware navigation:
- * students get the tutor discovery ("find") tab, tutors manage their
- * workspace from the dashboard and the availability routes instead.
+ * Navigation is a full-width bottom bar (Home, Find, Requests, Sessions,
+ * Profile); the active item carries the green accent. The set is role-based,
+ * mirroring the website's role-aware navigation: students get the tutor
+ * discovery ("find") entry, tutors manage their workspace from the dashboard
+ * and the availability routes instead.
  */
 export default function TabsLayout() {
   const { status, profile } = useAuth();
@@ -43,16 +36,20 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: colors.primaryDark,
-        tabBarInactiveTintColor: colors.faint,
         tabBarHideOnKeyboard: true,
-        tabBarLabelStyle: { fontFamily: fonts.body, fontSize: 11, fontWeight: '600' },
+        tabBarActiveTintColor: colors.primaryDark,
+        tabBarInactiveTintColor: colors.muted,
+        tabBarLabelStyle: { fontFamily: fonts.body, fontSize: 10, fontWeight: '600' },
         tabBarStyle: {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
-          height: 62,
-          paddingBottom: 7,
-          paddingTop: 5,
+          borderTopWidth: 1,
+          // Do NOT override height / paddingBottom here: react-navigation
+          // automatically reserves the OS navigation-bar safe-area inset
+          // below the bar, which is what keeps the menu ABOVE the system
+          // keys (YouTube-style). Overriding those values is what made the
+          // labels get sliced. Compactness comes from the small icon (22px)
+          // and 10px label instead.
         },
         sceneStyle: { backgroundColor: colors.background },
       }}
@@ -61,9 +58,7 @@ export default function TabsLayout() {
         name="dashboard"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="grid-outline" size={size} color={tabBarColor(color)} />
-          ),
+          tabBarIcon: (props) => <TabIcon name="grid-outline" {...props} />,
         }}
       />
       {!isTutor ? (
@@ -71,9 +66,7 @@ export default function TabsLayout() {
           name="find"
           options={{
             title: 'Find',
-            tabBarIcon: ({ color, size }) => (
-              <Ionicons name="search-outline" size={size} color={tabBarColor(color)} />
-            ),
+            tabBarIcon: (props) => <TabIcon name="search-outline" {...props} />,
           }}
         />
       ) : null}
@@ -81,37 +74,47 @@ export default function TabsLayout() {
         name="requests"
         options={{
           title: 'Requests',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="swap-horizontal-outline" size={size} color={tabBarColor(color)} />
-          ),
+          tabBarIcon: (props) => <TabIcon name="swap-horizontal-outline" {...props} />,
         }}
       />
       <Tabs.Screen
         name="sessions"
         options={{
           title: 'Sessions',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="calendar-outline" size={size} color={tabBarColor(color)} />
-          ),
+          tabBarIcon: (props) => <TabIcon name="calendar-outline" {...props} />,
         }}
       />
       <Tabs.Screen
         name="me"
         options={{
           title: 'Profile',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="person-circle-outline" size={size} color={tabBarColor(color)} />
-          ),
+          tabBarIcon: (props) => <TabIcon name="person-circle-outline" {...props} />,
         }}
       />
     </Tabs>
   );
 }
 
+function TabIcon({
+  name,
+  color,
+}: {
+  name: keyof typeof Ionicons.glyphMap;
+  color: unknown;
+  size: number;
+}) {
+  // The navigator hands down a ColorValue (string | number | native); Ionicons
+  // accepts a concrete string, so normalize it here. The icon renders at a
+  // fixed 22px (slightly smaller than the navigator's 24px default) so the
+  // compact 44px bar never clips the label underneath.
+  const iconColor = typeof color === 'string' ? color : colors.primaryDark;
+  return <Ionicons name={name} size={22} color={iconColor} />;
+}
+
 const restoringStyles: StyleProp<ViewStyle> = {
   alignItems: 'center',
   backgroundColor: colors.background,
   flex: 1,
-  justifyContent: 'center',
   gap: spacing.sm,
+  justifyContent: 'center',
 };

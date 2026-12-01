@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -10,6 +9,8 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
+
+import { Ionicons } from '@expo/vector-icons';
 
 import { Link } from 'expo-router';
 
@@ -20,7 +21,8 @@ import { ApiError } from '@/lib/api';
 import { API_BASE } from '@/lib/config';
 import type { UserRole } from '@/lib/types';
 import { useAuth } from '@/stores/AuthProvider';
-import { colors, fonts, radii, shadows, spacing } from '@/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors, fonts, radii, spacing } from '@/theme';
 
 /**
  * Account creation against the Django backend (POST /api/register/),
@@ -36,7 +38,6 @@ import { colors, fonts, radii, shadows, spacing } from '@/theme';
 export default function RegisterScreen() {
   const { signUp } = useAuth();
   const [role, setRole] = useState<UserRole>('student');
-  const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [major, setMajor] = useState('');
@@ -45,6 +46,15 @@ export default function RegisterScreen() {
   const [subjects, setSubjects] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Password visibility toggles (purely visual - the values never change).
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  // "Minimum 8 characters." helper: visible while the password field is
+  // focused, or after it was left with a too-short value.
+  const [passwordFocused, setPasswordFocused] = useState(false);
+  const [passwordTouched, setPasswordTouched] = useState(false);
+
+  const insets = useSafeAreaInsets();
 
   function toggleSubject(subject: string) {
     setSubjects((current) =>
@@ -53,9 +63,6 @@ export default function RegisterScreen() {
   }
 
   function validate(): string | null {
-    if (username.trim().length < 2) {
-      return 'Enter a username (at least 2 characters).';
-    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       return 'Enter a valid email address.';
     }
@@ -82,7 +89,9 @@ export default function RegisterScreen() {
     try {
       await signUp(
         {
-          username: username.trim(),
+          // The backend signs accounts in by username, so - just like the
+          // website - the email address doubles as the username.
+          username: email.trim(),
           email: email.trim(),
           password,
         },
@@ -107,50 +116,54 @@ export default function RegisterScreen() {
   return (
     <KeyboardAvoidingView
       style={screenStyles}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
     >
-      <ScrollView contentContainerStyle={contentStyles} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={[contentStyles, { paddingBottom: insets.bottom + spacing.lg }]}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={brandStyles}>
           <Text style={titleStyles}>Create your account</Text>
           <Text style={subtitleStyles}>Pick a role and set up your profile</Text>
         </View>
 
         <View style={roleSwitchStyles} accessibilityLabel="Choose your role">
-          {roleOptions.map((option) => (
-            <Pressable
-              key={option.role}
-              accessibilityRole="button"
-              accessibilityState={{ selected: role === option.role }}
-              onPress={() => {
-                setRole(option.role);
-                setError(null);
-              }}
-              style={({ pressed }) => [
-                roleCardStyles,
-                role === option.role ? roleCardSelectedStyles : null,
-                pressed ? { opacity: 0.9 } : null,
-              ]}
-            >
-              <Text
-                style={[roleCardTitleStyles, role === option.role ? { color: colors.primaryDark } : null]}
+          {roleOptions.map((option) => {
+            const selected = role === option.role;
+            return (
+              <Pressable
+                key={option.role}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  setRole(option.role);
+                  setError(null);
+                }}
+                style={({ pressed }) => [
+                  roleCardStyles,
+                  selected ? roleCardSelectedStyles : null,
+                  pressed ? { opacity: 0.9 } : null,
+                ]}
               >
-                {option.title}
-              </Text>
-              <Text style={roleCardCaptionStyles}>{option.caption}</Text>
-            </Pressable>
-          ))}
+                <View style={roleCardContentStyles}>
+                  <View style={roleCardTextStyles}>
+                    <Text
+                      style={[roleCardTitleStyles, selected ? { color: colors.primaryDark } : null]}
+                    >
+                      {option.title}
+                    </Text>
+                    <Text style={roleCardCaptionStyles}>{option.caption}</Text>
+                  </View>
+                  {selected ? (
+                    <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+                  ) : null}
+                </View>
+              </Pressable>
+            );
+          })}
         </View>
 
         <View style={formStyles}>
-          <LabeledInput
-            label="Username"
-            value={username}
-            onChangeText={setUsername}
-            placeholder="Choose a username"
-            autoCapitalize="none"
-            autoComplete="username"
-            returnKeyType="next"
-          />
           <LabeledInput
             label="Full name"
             value={fullName}
@@ -183,8 +196,31 @@ export default function RegisterScreen() {
             value={password}
             onChangeText={setPassword}
             placeholder="At least 8 characters"
-            secureTextEntry
-            hint="The backend requires a minimum of 8 characters."
+            secureTextEntry={!showPassword}
+            onFocus={() => setPasswordFocused(true)}
+            onBlur={() => {
+              setPasswordFocused(false);
+              setPasswordTouched(true);
+            }}
+            hint={
+              passwordFocused || (passwordTouched && password.length < 8)
+                ? 'Minimum 8 characters.'
+                : undefined
+            }
+            endContent={
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                hitSlop={8}
+                onPress={() => setShowPassword((value) => !value)}
+              >
+                <Ionicons
+                  name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                  size={20}
+                  color={colors.muted}
+                />
+              </Pressable>
+            }
             returnKeyType="next"
           />
           <LabeledInput
@@ -192,7 +228,21 @@ export default function RegisterScreen() {
             value={confirm}
             onChangeText={setConfirm}
             placeholder="Repeat your password"
-            secureTextEntry
+            secureTextEntry={!showConfirm}
+            endContent={
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={showConfirm ? 'Hide password' : 'Show password'}
+                hitSlop={8}
+                onPress={() => setShowConfirm((value) => !value)}
+              >
+                <Ionicons
+                  name={showConfirm ? 'eye-off-outline' : 'eye-outline'}
+                  size={20}
+                  color={colors.muted}
+                />
+              </Pressable>
+            }
             returnKeyType="done"
             onSubmitEditing={handleSubmit}
           />
@@ -227,7 +277,9 @@ export default function RegisterScreen() {
           </Link>
         </Text>
 
-        <Text style={apiNoteStyles}>{`Registering against ${API_BASE}`}</Text>
+        {__DEV__ ? (
+          <Text style={apiNoteStyles}>{`Registering against ${API_BASE}`}</Text>
+        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -272,20 +324,33 @@ const roleSwitchStyles: StyleProp<ViewStyle | TextStyle> = {
   marginBottom: spacing.lg,
 };
 
+/* One clean card: white surface, 16px radius, 16px padding, no shadow -
+   the selected state only swaps the surface and border colors on that same
+   card (no layered "double background"). The row stretches both cards to
+   equal heights. */
 const roleCardStyles: StyleProp<ViewStyle | TextStyle> = {
   backgroundColor: colors.surface,
   borderColor: colors.border,
-  borderRadius: radii.md,
+  borderRadius: 16,
   borderWidth: 1,
   flex: 1,
-  gap: 3,
   padding: spacing.md,
-  ...shadows.card,
 };
 
 const roleCardSelectedStyles: StyleProp<ViewStyle | TextStyle> = {
   backgroundColor: colors.primarySoft,
   borderColor: colors.primary,
+};
+
+const roleCardContentStyles: StyleProp<ViewStyle | TextStyle> = {
+  alignItems: 'center',
+  flexDirection: 'row',
+  gap: spacing.sm,
+};
+
+const roleCardTextStyles: StyleProp<ViewStyle | TextStyle> = {
+  flex: 1,
+  gap: 3,
 };
 
 const roleCardTitleStyles: StyleProp<TextStyle> = {

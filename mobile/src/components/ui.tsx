@@ -1,6 +1,7 @@
 import { type ComponentProps, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -40,7 +41,14 @@ interface ScreenProps {
   contentContainerStyle?: StyleProp<ViewStyle>;
 }
 
-/** Safe-area screen with an optional pull-to-refresh scroll view. */
+/**
+ * Safe-area screen with an optional pull-to-refresh scroll view. The whole
+ * screen sits in a KeyboardAvoidingView so an open on-screen keyboard never
+ * covers the inputs: on iOS the view pads itself up by the keyboard height,
+ * on Android the window resizes natively and the inner scroll view does the
+ * rest. The left rail sits outside this view, so it is not affected by the
+ * keyboard.
+ */
 export function Screen({
   children,
   scroll = true,
@@ -49,27 +57,33 @@ export function Screen({
   contentContainerStyle,
 }: ScreenProps) {
   if (!scroll) {
-    return <SafeAreaView style={screenStyles}>{children}</SafeAreaView>;
+    return (
+      <KeyboardAvoidingView style={kavStyles} behavior="padding">
+        <SafeAreaView style={screenStyles}>{children}</SafeAreaView>
+      </KeyboardAvoidingView>
+    );
   }
   return (
-    <SafeAreaView style={screenStyles} edges={['top', 'left', 'right']}>
-      <ScrollView
-        contentContainerStyle={[contentStyles, contentContainerStyle]}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          onRefresh ? (
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.primary}
-              colors={[colors.primary]}
-            />
-          ) : undefined
-        }
-      >
-        {children}
-      </ScrollView>
-    </SafeAreaView>
+    <KeyboardAvoidingView style={kavStyles} behavior="padding">
+      <SafeAreaView style={screenStyles} edges={['top', 'left', 'right']}>
+        <ScrollView
+          contentContainerStyle={[contentStyles, contentContainerStyle]}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            onRefresh ? (
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                tintColor={colors.primary}
+                colors={[colors.primary]}
+              />
+            ) : undefined
+          }
+        >
+          {children}
+        </ScrollView>
+      </SafeAreaView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -455,6 +469,10 @@ export function KeyValue({
 // ---------------------------------------------------------------------------
 // Styles
 // ---------------------------------------------------------------------------
+
+const kavStyles: StyleProp<ViewStyle> = {
+  flex: 1,
+};
 
 const screenStyles: StyleProp<ViewStyle> = {
   backgroundColor: colors.background,

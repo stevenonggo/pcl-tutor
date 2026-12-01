@@ -18,6 +18,9 @@ interface PrimaryButtonProps {
  */
 export function PrimaryButton({ label, onPress, loading, disabled, style }: PrimaryButtonProps) {
   const blocked = Boolean(disabled) || Boolean(loading);
+  // A non-loading disabled button renders as a clearly inactive gray (no
+  // accent fill, no shadow); loading keeps the active green with a spinner.
+  const idleDisabled = Boolean(disabled) && !loading;
 
   return (
     <Pressable
@@ -27,7 +30,8 @@ export function PrimaryButton({ label, onPress, loading, disabled, style }: Prim
       onPress={onPress}
       style={({ pressed }) => [
         buttonStyles,
-        blocked ? { opacity: 0.55 } : null,
+        idleDisabled ? buttonDisabledStyles : null,
+        loading ? { opacity: 0.9 } : null,
         pressed && !blocked ? { transform: [{ scale: 0.98 }] } : null,
         style,
       ]}
@@ -35,7 +39,7 @@ export function PrimaryButton({ label, onPress, loading, disabled, style }: Prim
       {loading ? (
         <ActivityIndicator color={colors.surface} />
       ) : (
-        <Text style={labelStyles}>{label}</Text>
+        <Text style={[labelStyles, idleDisabled ? { color: colors.faint } : null]}>{label}</Text>
       )}
     </Pressable>
   );
@@ -56,4 +60,12 @@ const labelStyles: StyleProp<ViewStyle | TextStyle> = {
   fontFamily: fonts.body,
   fontSize: 16,
   fontWeight: '600',
+};
+
+// Clearly-inactive gray state for a non-loading disabled button: a neutral
+// gray fill, no accent glow, and muted label color.
+const buttonDisabledStyles: StyleProp<ViewStyle | TextStyle> = {
+  backgroundColor: colors.border,
+  elevation: 0,
+  shadowOpacity: 0,
 };
