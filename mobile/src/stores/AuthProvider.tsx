@@ -10,11 +10,13 @@ import {
 
 import {
   becomeTutor as becomeTutorRequest,
+  clearAiCredentials,
   getProfile,
   login,
   register,
   updateProfile as patchProfile,
 } from '@/lib/api';
+import { clearAiConfig } from '@/lib/aiConfig';
 import { clearTokens, loadStoredTokens, storeTokens } from '@/lib/tokens';
 import type {
   ApiUser,
@@ -106,9 +108,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(() => {
-    clearTokens();
-    setProfile(null);
-    setStatus('unauthenticated');
+    // The API key is account-scoped and lives on the server, so it must
+    // be cleared here too - otherwise it would survive the session and
+    // the next login on this device (possibly a different account)
+    // would keep reusing it. The request needs a still-valid JWT, so it
+    // is fired before clearTokens below; it is capped so signing out
+    // never hangs when offline, and a request that loses the race just
+    // answers 401 harmlessly.
+    const deletePromise = clearAiCredentials().catch(() => {});
+    void Promise.race([
+      deletePromise,
+      new Promise((resolve) => {
+        setTimeout(resolve, 2500);
+      }),
+    ]).then(() => {
+      clearTokens();
+      // The local AI config (provider/endpoint/model) belongs to the
+      // signed-in account: a fresh login must start from defaults and
+      // re-submit instead of reusing the previous user's model settings.
+      void clearAiConfig();
+      setProfile(null);
+      setStatus('unauthenticated');
+    });
   }, []);
 
   const refreshProfile = useCallback(async () => {
@@ -136,6 +157,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUp = useCallback(
     async (payload: RegisterPayload, setup?: RegisterSetup) => {
+      // A brand-new account never inherits the local AI config (provider /
+      // endpoint / model) left behind by a previous session - it starts from
+      // defaults and submits its own key and model.
+      void clearAiConfig();
       // The register endpoint does not return tokens, so registration is
       // followed by an immediate sign-in with the same credentials.
       await register(payload);

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 
@@ -146,217 +146,214 @@ export default function DashboardScreen() {
   }
 
   return (
-    <Screen onRefresh={refresh} refreshing={refreshing}>
-      <View style={introStyles}>
-        <View style={{ flex: 1 }}>
-          <Text style={eyebrowStyles}>{isTutor ? 'Tutor workspace' : 'Student workspace'}</Text>
-          <Text style={titleStyles}>Hi, {displayName.split(' ')[0]}</Text>
-          <Text style={subtitleStyles}>
-            {isTutor
-              ? 'Keep your requests moving and your open hours visible.'
-              : 'Find the right tutor and keep your study sessions in one place.'}
-          </Text>
-        </View>
+    <Screen onRefresh={refresh} refreshing={refreshing} contentContainerStyle={homeContentStyles}>
+      {/* Greeting: one line, friendly name, avatar as the profile shortcut. */}
+      <View style={greetingRowStyles}>
+        <Text style={greetingStyles}>Hi, {displayName.split(' ')[0]} 👋</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Open profile"
           onPress={() => router.push('/(tabs)/me')}
         >
-          <Avatar name={displayName} accent={profile?.accent || colors.primary} size={48} />
+          <Avatar name={displayName} accent={profile?.accent || colors.primary} size={44} />
         </Pressable>
       </View>
 
       {error ? <InlineMessage tone="danger">{error}</InlineMessage> : null}
 
-      <View style={actionGridStyles}>
-        <ActionTile
-          icon="sparkles-outline"
-          title="Study Plan"
-          body="Build an AI-guided plan."
-          onPress={() => router.push('/(private)/study-plan')}
-        />
-        <ActionTile
-          icon="pulse-outline"
-          title="Activity"
-          body="See every update."
-          onPress={() => router.push('/(private)/activity')}
-        />
-        <ActionTile
-          icon={isTutor ? 'time-outline' : 'book-outline'}
-          title={isTutor ? 'Availability' : 'Subjects'}
-          body={isTutor ? 'Publish open slots.' : 'Browse the catalog.'}
-          onPress={() =>
-            router.push(isTutor ? '/(private)/availability' : '/(private)/subjects')
-          }
-        />
-        <ActionTile
-          icon={isTutor ? 'people-outline' : 'search-outline'}
-          title={isTutor ? 'Requests' : 'Find tutors'}
-          body={isTutor ? 'Decide incoming requests.' : 'Search by course.'}
-          onPress={() => router.push(isTutor ? '/(tabs)/requests' : '/(tabs)/find')}
-        />
-      </View>
-
+      {/* Main action: the search bar right under the greeting, plus the
+          horizontally scrollable popular-subjects row. */}
       {!isTutor ? (
-        <Card style={{ gap: spacing.md }}>
-          <SectionHeading
-            title="What do you need help with?"
-            subtitle="Search a subject first, then compare tutors."
-          />
-          <View style={searchRowStyles}>
-            <Ionicons name="search-outline" size={18} color={colors.faint} />
+        <>
+          <View style={searchBarStyles}>
+            <Ionicons name="search-outline" size={20} color={colors.muted} />
             <TextInput
               value={query}
               onChangeText={setQuery}
-              placeholder="Search a subject or tutor"
+              placeholder="Search subjects or tutors"
               placeholderTextColor={colors.faint}
               returnKeyType="search"
               onSubmitEditing={() => goToSearch({ q: query })}
               style={searchInputStyles}
             />
           </View>
-          <View style={chipRowStyles}>
-            {subjectShortlist.map((subject) => (
+
+          <View>
+            <Text style={chipsHeadingStyles}>Popular subjects</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6, paddingRight: 4 }}
+            >
+              {subjectShortlist.map((subject) => (
+                <Pressable
+                  key={subject}
+                  accessibilityRole="button"
+                  onPress={() => goToSearch({ subject })}
+                  style={({ pressed }) => [subjectChipStyles, pressed ? { opacity: 0.8 } : null]}
+                >
+                  <Text style={subjectChipTextStyles}>{subject}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        </>
+      ) : null}
+
+      {/* Study Plan: full-width hero in solid green with a short CTA. */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Build an AI study plan"
+        onPress={() => router.push('/(private)/study-plan')}
+        style={({ pressed }) => [heroStyles, pressed ? { opacity: 0.92 } : null]}
+      >
+        <View style={heroTopStyles}>
+          <View style={heroIconStyles}>
+            <Ionicons name="sparkles-outline" size={20} color={colors.surface} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={heroTitleStyles}>AI Study Plan</Text>
+            <Text style={heroBodyStyles}>Build an AI-guided plan.</Text>
+          </View>
+        </View>
+        <View style={heroCtaStyles}>
+          <Text style={heroCtaTextStyles}>Create a plan</Text>
+          <Ionicons name="arrow-forward" size={14} color={colors.primaryDark} />
+        </View>
+      </Pressable>
+
+      {/* Activity + Subjects (Availability for tutors): two small cards side by side. */}
+      <View style={smallCardRowStyles}>
+        <SmallCard
+          icon="pulse-outline"
+          title="Activity"
+          body="See every update."
+          onPress={() => router.push('/(private)/activity')}
+        />
+        <SmallCard
+          icon={isTutor ? 'time-outline' : 'book-outline'}
+          title={isTutor ? 'Availability' : 'Subjects'}
+          body={isTutor ? 'Publish open slots.' : 'Browse the catalog.'}
+          onPress={() => router.push(isTutor ? '/(private)/availability' : '/(private)/subjects')}
+        />
+      </View>
+
+      {/* Upcoming session: clean card with an empty state when there is nothing confirmed. */}
+      <Card>
+        <SectionHeading
+          title="Upcoming session"
+          subtitle={nextSession ? nextSession.subject : 'No confirmed session yet.'}
+          right={nextSession ? <Badge label="Confirmed" tone="success" /> : undefined}
+        />
+        {nextSession ? (
+          <View style={{ gap: spacing.sm }}>
+            <Text style={requestTitleStyles}>{nextSession.topic || nextSession.subject}</Text>
+            <KeyValue label="When" value={`${formatDate(nextSession.date)} at ${nextSession.time}`} strong />
+            <KeyValue
+              label="Mode"
+              value={
+                nextSession.mode === 'Offline' && nextSession.location
+                  ? `Offline - ${nextSession.location}`
+                  : nextSession.mode
+              }
+            />
+            {!isTutor ? (
+              <View style={personRowStyles}>
+                <Avatar
+                  name={tutorNames.get(nextSession.tutor)?.full_name || 'Tutor'}
+                  accent={tutorNames.get(nextSession.tutor)?.accent || colors.primary}
+                  size={34}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={personNameStyles}>
+                    {tutorNames.get(nextSession.tutor)?.full_name || 'Your tutor'}
+                  </Text>
+                  <Text style={personMetaStyles}>
+                    {tutorNames.get(nextSession.tutor)?.major || 'PCL Tutor'}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/(tabs)/sessions')}
+              style={({ pressed }) => [linkButtonStyles, pressed ? { opacity: 0.7 } : null]}
+            >
+              <Text style={linkTextStyles}>See all sessions</Text>
+              <Ionicons name="arrow-forward" size={14} color={colors.primaryDark} />
+            </Pressable>
+          </View>
+        ) : (
+          <EmptyState
+            icon="calendar-outline"
+            title="No session yet"
+            body={
+              isTutor
+                ? 'Confirmed student sessions will appear here.'
+                : 'Once a tutor confirms your request it will appear here.'
+            }
+            action={
+              <PrimaryButton
+                label={isTutor ? 'Open availability' : 'Find a tutor'}
+                onPress={() => router.push(isTutor ? '/(private)/availability' : '/(tabs)/find')}
+              />
+            }
+          />
+        )}
+      </Card>
+
+      {/* Pending requests. */}
+      <Card>
+        <SectionHeading
+          title="Pending requests"
+          subtitle={
+            activeRequests.length
+              ? `${activeRequests.length} need your attention.`
+              : 'Nothing is waiting right now.'
+          }
+          right={<Badge label={String(activeRequests.length)} tone={activeRequests.length ? 'warning' : 'success'} />}
+        />
+        {activeRequests.length === 0 ? (
+          <EmptyState
+            icon="checkmark-circle-outline"
+            title="You're all caught up."
+            body={isTutor ? 'New student requests will appear here.' : 'Your pending requests will appear here.'}
+          />
+        ) : (
+          <View style={{ gap: spacing.sm }}>
+            {activeRequests.slice(0, 2).map((request) => (
               <Pressable
-                key={subject}
+                key={request.id}
                 accessibilityRole="button"
-                onPress={() => goToSearch({ subject })}
-                style={({ pressed }) => [subjectChipStyles, pressed ? { opacity: 0.8 } : null]}
+                onPress={() => router.push('/(tabs)/requests')}
+                style={({ pressed }) => [requestRowStyles, pressed ? { opacity: 0.8 } : null]}
               >
-                <Text style={subjectChipTextStyles}>{subject}</Text>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={requestTitleStyles}>
+                    {isTutor ? request.student_name || 'Student' : request.subject}
+                  </Text>
+                  <Text style={requestMetaStyles}>{request.topic || request.subject}</Text>
+                  <Text style={requestDateStyles}>
+                    {formatDate(request.date)} at {request.time}
+                  </Text>
+                </View>
+                <Badge
+                  label={statusLabel(request.status, request.display_status)}
+                  tone={statusTone(request.status, request.display_status)}
+                />
               </Pressable>
             ))}
           </View>
-          <PrimaryButton
-            label="Search tutors"
-            onPress={() => goToSearch({ q: query })}
-            style={{ marginTop: 2 }}
-          />
-        </Card>
-      ) : null}
-
-      <View style={twoColumnStyles}>
-        <Card style={{ flex: 1 }}>
-          <SectionHeading
-            title="Pending requests"
-            subtitle={
-              activeRequests.length
-                ? `${activeRequests.length} need your attention.`
-                : 'Nothing is waiting right now.'
-            }
-            right={<Badge label={String(activeRequests.length)} tone={activeRequests.length ? 'warning' : 'success'} />}
-          />
-          {activeRequests.length === 0 ? (
-            <EmptyState
-              icon="checkmark-circle-outline"
-              title="You're all caught up."
-              body={isTutor ? 'New student requests will appear here.' : 'Your pending requests will appear here.'}
-            />
-          ) : (
-            <View style={{ gap: spacing.sm }}>
-              {activeRequests.slice(0, 2).map((request) => (
-                <Pressable
-                  key={request.id}
-                  accessibilityRole="button"
-                  onPress={() => router.push('/(tabs)/requests')}
-                  style={({ pressed }) => [requestRowStyles, pressed ? { opacity: 0.8 } : null]}
-                >
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={requestTitleStyles} numberOfLines={1}>
-                      {isTutor ? request.student_name || 'Student' : request.subject}
-                    </Text>
-                    <Text style={requestMetaStyles} numberOfLines={1}>
-                      {request.topic || request.subject}
-                    </Text>
-                    <Text style={requestDateStyles}>
-                      {formatDate(request.date)} at {request.time}
-                    </Text>
-                  </View>
-                  <Badge
-                    label={statusLabel(request.status, request.display_status)}
-                    tone={statusTone(request.status, request.display_status)}
-                  />
-                </Pressable>
-              ))}
-            </View>
-          )}
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push('/(tabs)/requests')}
-            style={({ pressed }) => [linkButtonStyles, pressed ? { opacity: 0.7 } : null]}
-          >
-            <Text style={linkTextStyles}>Open requests</Text>
-            <Ionicons name="arrow-forward" size={14} color={colors.primaryDark} />
-          </Pressable>
-        </Card>
-
-        <Card style={{ flex: 1 }}>
-          <SectionHeading
-            title={isTutor ? 'Upcoming session' : 'Next session'}
-            subtitle={nextSession ? nextSession.subject : 'No confirmed session yet.'}
-            right={
-              nextSession ? (
-                <Badge label="Confirmed" tone="success" />
-              ) : undefined
-            }
-          />
-          {nextSession ? (
-            <View style={{ gap: spacing.sm }}>
-              <Text style={requestTitleStyles}>{nextSession.topic || nextSession.subject}</Text>
-              <KeyValue label="When" value={`${formatDate(nextSession.date)} at ${nextSession.time}`} strong />
-              <KeyValue
-                label="Mode"
-                value={
-                  nextSession.mode === 'Offline' && nextSession.location
-                    ? `Offline - ${nextSession.location}`
-                    : nextSession.mode
-                }
-              />
-              {!isTutor ? (
-                <View style={personRowStyles}>
-                  <Avatar
-                    name={tutorNames.get(nextSession.tutor)?.full_name || 'Tutor'}
-                    accent={tutorNames.get(nextSession.tutor)?.accent || colors.primary}
-                    size={34}
-                  />
-                  <View style={{ flex: 1 }}>
-                    <Text style={personNameStyles}>
-                      {tutorNames.get(nextSession.tutor)?.full_name || 'Your tutor'}
-                    </Text>
-                    <Text style={personMetaStyles}>
-                      {tutorNames.get(nextSession.tutor)?.major || 'PCL Tutor'}
-                    </Text>
-                  </View>
-                </View>
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => router.push('/(tabs)/sessions')}
-                style={({ pressed }) => [linkButtonStyles, pressed ? { opacity: 0.7 } : null]}
-              >
-                <Text style={linkTextStyles}>See all sessions</Text>
-                <Ionicons name="arrow-forward" size={14} color={colors.primaryDark} />
-              </Pressable>
-            </View>
-          ) : (
-            <EmptyState
-              icon="calendar-outline"
-              title="No session yet"
-              body={
-                isTutor
-                  ? 'Confirmed student sessions will appear here.'
-                  : 'Once a tutor confirms your request it will appear here.'
-              }
-              action={
-                <PrimaryButton
-                  label={isTutor ? 'Open availability' : 'Find a tutor'}
-                  onPress={() => router.push(isTutor ? '/(private)/availability' : '/(tabs)/find')}
-                />
-              }
-            />
-          )}
-        </Card>
-      </View>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push('/(tabs)/requests')}
+          style={({ pressed }) => [linkButtonStyles, pressed ? { opacity: 0.7 } : null]}
+        >
+          <Text style={linkTextStyles}>Open requests</Text>
+          <Ionicons name="arrow-forward" size={14} color={colors.primaryDark} />
+        </Pressable>
+      </Card>
 
       {isTutor ? (
         <Card>
@@ -466,7 +463,7 @@ export default function DashboardScreen() {
   );
 }
 
-function ActionTile({
+function SmallCard({
   icon,
   title,
   body,
@@ -481,95 +478,47 @@ function ActionTile({
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
-      style={({ pressed }) => [actionTileStyles, pressed ? { opacity: 0.85 } : null]}
+      style={({ pressed }) => [smallCardStyles, pressed ? { opacity: 0.85 } : null]}
     >
-      <IconBadge icon={icon} size={36} />
-      <View style={{ flex: 1 }}>
-        <Text style={actionTitleStyles}>{title}</Text>
-        <Text style={actionBodyStyles} numberOfLines={2}>
-          {body}
-        </Text>
-      </View>
+      <IconBadge icon={icon} size={34} />
+      <Text style={smallCardTitleStyles}>{title}</Text>
+      <Text style={smallCardBodyStyles}>{body}</Text>
     </Pressable>
   );
 }
 
-const introStyles = {
-  alignItems: 'flex-start' as const,
+/* Home screen: 16px screen padding, 8px rhythm, one green accent, AA-contrast
+   secondary text, consistent 18px card radius and 20px section icons. */
+const homeContentStyles = {
+  paddingHorizontal: spacing.md,
+  paddingBottom: spacing.xl,
+};
+
+const greetingRowStyles = {
+  alignItems: 'center' as const,
   flexDirection: 'row' as const,
-  gap: spacing.md,
+  justifyContent: 'space-between' as const,
 };
 
-const eyebrowStyles = {
-  color: colors.faint,
-  fontFamily: fonts.body,
-  fontSize: 10,
-  fontWeight: '700' as const,
-  letterSpacing: 1.3,
-  marginBottom: 3,
-  textTransform: 'uppercase' as const,
-};
-
-const titleStyles = {
+const greetingStyles = {
   color: colors.text,
   fontFamily: fonts.heading,
-  fontSize: 26,
+  fontSize: 22,
   fontWeight: '600' as const,
-  letterSpacing: -0.6,
+  letterSpacing: -0.4,
 };
 
-const subtitleStyles = {
-  color: colors.muted,
-  fontFamily: fonts.body,
-  fontSize: 13,
-  lineHeight: 19,
-  marginTop: 4,
-};
-
-const actionGridStyles = {
-  flexDirection: 'row' as const,
-  flexWrap: 'wrap' as const,
-  gap: spacing.sm,
-};
-
-const actionTileStyles = {
+const searchBarStyles = {
   alignItems: 'center' as const,
   backgroundColor: colors.surface,
   borderColor: colors.border,
-  borderRadius: radii.md,
+  borderRadius: radii.lg,
   borderWidth: 1,
   flexDirection: 'row' as const,
   gap: spacing.sm,
-  minWidth: '47%' as const,
-  padding: spacing.sm,
+  minHeight: 48,
+  paddingHorizontal: 14,
   ...shadows.card,
-};
-
-const actionTitleStyles = {
-  color: colors.text,
-  fontFamily: fonts.body,
-  fontSize: 13,
-  fontWeight: '700' as const,
-};
-
-const actionBodyStyles = {
-  color: colors.muted,
-  fontFamily: fonts.body,
-  fontSize: 11,
-  lineHeight: 15,
-  marginTop: 1,
-};
-
-const searchRowStyles = {
-  alignItems: 'center' as const,
-  backgroundColor: colors.surfaceSoft,
-  borderColor: colors.border,
-  borderRadius: radii.input,
-  borderWidth: 1,
-  flexDirection: 'row' as const,
-  gap: spacing.sm,
-  minHeight: 46,
-  paddingHorizontal: 12,
 };
 
 const searchInputStyles = {
@@ -580,28 +529,112 @@ const searchInputStyles = {
   paddingVertical: 8,
 };
 
-const chipRowStyles = {
-  flexDirection: 'row' as const,
-  flexWrap: 'wrap' as const,
-  gap: 6,
+const chipsHeadingStyles = {
+  color: colors.text,
+  fontFamily: fonts.heading,
+  fontSize: 14,
+  fontWeight: '600' as const,
+  marginBottom: spacing.sm,
 };
 
 const subjectChipStyles = {
   backgroundColor: colors.primarySoft,
   borderRadius: 999,
-  paddingHorizontal: 10,
-  paddingVertical: 6,
+  paddingHorizontal: 12,
+  paddingVertical: 8,
 };
 
 const subjectChipTextStyles = {
   color: colors.primaryDark,
   fontFamily: fonts.body,
-  fontSize: 11,
+  fontSize: 12,
   fontWeight: '700' as const,
 };
 
-const twoColumnStyles = {
+const heroStyles = {
+  backgroundColor: colors.primary,
+  borderRadius: radii.lg,
   gap: spacing.md,
+  padding: spacing.md,
+  ...shadows.accent,
+};
+
+const heroTopStyles = {
+  flexDirection: 'row' as const,
+  gap: spacing.sm,
+};
+
+const heroIconStyles = {
+  alignItems: 'center' as const,
+  backgroundColor: 'rgba(255, 255, 255, 0.18)',
+  borderRadius: 17,
+  height: 34,
+  justifyContent: 'center' as const,
+  width: 34,
+};
+
+const heroTitleStyles = {
+  color: colors.surface,
+  fontFamily: fonts.heading,
+  fontSize: 18,
+  fontWeight: '600' as const,
+  letterSpacing: -0.3,
+};
+
+const heroBodyStyles = {
+  color: colors.surface,
+  fontFamily: fonts.body,
+  fontSize: 13,
+  marginTop: 2,
+};
+
+const heroCtaStyles = {
+  alignItems: 'center' as const,
+  backgroundColor: colors.surface,
+  borderRadius: radii.button,
+  flexDirection: 'row' as const,
+  gap: 6,
+  justifyContent: 'center' as const,
+  minHeight: 44,
+};
+
+const heroCtaTextStyles = {
+  color: colors.primaryDark,
+  fontFamily: fonts.body,
+  fontSize: 15,
+  fontWeight: '700' as const,
+};
+
+const smallCardRowStyles = {
+  flexDirection: 'row' as const,
+  gap: spacing.sm,
+};
+
+const smallCardStyles = {
+  alignItems: 'center' as const,
+  backgroundColor: colors.surface,
+  borderColor: colors.border,
+  borderRadius: radii.lg,
+  borderWidth: 1,
+  flex: 1,
+  gap: spacing.xs,
+  padding: spacing.md,
+  ...shadows.card,
+};
+
+const smallCardTitleStyles = {
+  color: colors.text,
+  fontFamily: fonts.body,
+  fontSize: 13,
+  fontWeight: '700' as const,
+};
+
+const smallCardBodyStyles = {
+  color: colors.muted,
+  fontFamily: fonts.body,
+  fontSize: 12,
+  lineHeight: 16,
+  textAlign: 'center' as const,
 };
 
 const requestRowStyles = {
@@ -627,7 +660,7 @@ const requestMetaStyles = {
 };
 
 const requestDateStyles = {
-  color: colors.faint,
+  color: colors.muted,
   fontFamily: fonts.body,
   fontSize: 11,
   fontWeight: '600' as const,
@@ -689,7 +722,7 @@ const weekDayActiveStyles = {
 };
 
 const weekDayLabelStyles = {
-  color: colors.faint,
+  color: colors.muted,
   fontFamily: fonts.body,
   fontSize: 9,
   fontWeight: '700' as const,
@@ -719,7 +752,7 @@ const weekDayNumberActiveStyles = {
 };
 
 const weekDayCountStyles = {
-  color: colors.faint,
+  color: colors.muted,
   fontFamily: fonts.body,
   fontSize: 9,
   fontWeight: '600' as const,
@@ -729,7 +762,7 @@ const weekDayCountActiveStyles = {
   color: colors.primaryDark,
   fontFamily: fonts.body,
   fontSize: 9,
-  fontWeight: '600' as const,
+  fontWeight: '700' as const,
 };
 
 const hintStyles = {
@@ -752,7 +785,7 @@ const activityTextStyles = {
 };
 
 const activityTimeStyles = {
-  color: colors.faint,
+  color: colors.muted,
   fontFamily: fonts.body,
   fontSize: 11,
   marginTop: 1,

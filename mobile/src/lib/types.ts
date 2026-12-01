@@ -226,3 +226,62 @@ export interface StudyPlan {
   /** Short attribution line shown under the generated plan. */
   disclaimer?: string;
 }
+
+/** Optional BYOK fields for /study-plan/generate/ (mirrors the web client). */
+export interface StudyPlanGeneratePayload extends StudyPlanSettings {
+  /** When set, the backend runs the BYOK branch with your stored key. */
+  model?: string;
+  /** Custom provider base URL; built-in providers resolve their own base. */
+  endpoint?: string;
+}
+
+// ---------------------------------------------------------------------------
+// AI credentials (BYOK) — mirrors the web's aiKeysApi shapes. The key is
+// stored encrypted on the server; the client only ever sees the provider,
+// a truncated hint, and which model is selected.
+// ---------------------------------------------------------------------------
+
+/** One entry of GET /api/ai/providers/. */
+export interface AiProvider {
+  id: string;
+  label: string;
+  endpoint: string;
+}
+
+/** GET /api/ai/status/ — what (if anything) is stored for the user. */
+export interface AiCredentialStatus {
+  configured: boolean;
+  provider?: string;
+  /** Last few characters of the stored key, e.g. "abcd". */
+  key_hint?: string;
+  verified?: boolean;
+  validated_at?: string;
+}
+
+/** POST /api/ai/validate/ — provider key check; stored on success. */
+export interface AiKeyValidation {
+  valid: boolean;
+  stored: boolean;
+  provider?: string;
+  key_hint?: string;
+  message: string;
+}
+
+export interface AiModel {
+  id: string;
+  name: string;
+}
+
+/** POST /api/ai/models/ — discovery through the stored key. */
+export interface AiModelList {
+  provider?: string;
+  models: AiModel[];
+  error?: string;
+}
+
+/** POST /api/ai/validate-model/ — one-token ping against the stored key. */
+export interface AiModelValidation {
+  valid: boolean;
+  model?: string;
+  message?: string;
+}

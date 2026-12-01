@@ -9,36 +9,55 @@ interface DateStripProps {
   onSelect: (date: string) => void;
   counts?: Record<string, number>;
   countLabel?: string;
+  /** Optional month heading above the strip, e.g. "Dec 2025". */
+  monthLabel?: string;
 }
 
 /** Horizontal day picker used by tutor details, booking, and availability. */
-export function DateStrip({ dates, selected, onSelect, counts, countLabel = 'open' }: DateStripProps) {
+export function DateStrip({
+  dates,
+  selected,
+  onSelect,
+  counts,
+  countLabel = 'open',
+  monthLabel,
+}: DateStripProps) {
   return (
     <View style={{ gap: spacing.sm }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
+      {monthLabel ? <Text style={monthLabelStyles}>{monthLabel}</Text> : null}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.md }}
+      >
         {dates.map((date) => {
           const isSelected = date === selected;
           const count = counts?.[date];
+          // Days without any open slot are dimmed so the bookable days stand out.
+          const dimmed = !isSelected && count === 0;
           return (
             <Pressable
               key={date}
               accessibilityRole="button"
               accessibilityState={{ selected: isSelected }}
-              accessibilityLabel={formatDate(date)}
+              accessibilityLabel={
+                typeof count === 'number' ? `${formatDate(date)}, ${count} ${countLabel}` : formatDate(date)
+              }
               onPress={() => onSelect(date)}
               style={({ pressed }) => [
                 dayStyles,
+                dimmed ? dayDimmedStyles : null,
                 isSelected ? daySelectedStyles : null,
                 pressed ? { opacity: 0.85 } : null,
               ]}
             >
-              <Text style={isSelected ? dayWeekdaySelectedStyles : dayWeekdayStyles}>
+              <Text style={[isSelected ? dayWeekdaySelectedStyles : dayWeekdayStyles, dimmed ? dimTextStyles : null]}>
                 {weekdayShort(date)}
               </Text>
-              <Text style={isSelected ? dayNumberSelectedStyles : dayNumberStyles}>
+              <Text style={[isSelected ? dayNumberSelectedStyles : dayNumberStyles, dimmed ? dimTextStyles : null]}>
                 {dayOfMonth(date)}
               </Text>
-              <Text style={isSelected ? dayMetaSelectedStyles : dayMetaStyles}>
+              <Text style={[isSelected ? dayMetaSelectedStyles : dayMetaStyles, dimmed ? dimTextStyles : null]}>
                 {typeof count === 'number' ? `${count} ${countLabel}` : monthShort(date)}
               </Text>
             </Pressable>
@@ -60,6 +79,23 @@ const dayStyles = {
   minWidth: 64,
   paddingHorizontal: 10,
   paddingVertical: 9,
+};
+
+// A day with zero open slots: softer surface + muted text so bookable days stand out.
+const dayDimmedStyles = {
+  backgroundColor: colors.background,
+};
+
+const dimTextStyles = {
+  color: colors.faint,
+};
+
+const monthLabelStyles = {
+  color: colors.muted,
+  fontFamily: fonts.body,
+  fontSize: 12,
+  fontWeight: '700' as const,
+  letterSpacing: 0.4,
 };
 
 const daySelectedStyles = {
